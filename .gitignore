@@ -1,0 +1,9 @@
+target/
+*.md
+!LISEZMOI.md
+*.gen
+*.smd
+*.bin
+*.zip
+*.sav
+/dist

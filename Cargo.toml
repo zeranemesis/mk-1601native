@@ -1,0 +1,17 @@
+[package]
+name = "mk-1601native"
+version = "0.1.0"
+edition = "2021"
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+lto = "fat"
+panic = "abort"
+strip = true
+
+# Tests are built apart, faster, and may run during a build.
+[profile.test]
+opt-level = 2
+debug-assertions = false
+overflow-checks = false

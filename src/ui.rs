@@ -1,0 +1,1112 @@
+//! Launcher, pause menu, saved states, achievements and settings.
+//! Nothing here depends on Windows, so that every screen can be drawn and tested anywhere.
+use crate::{filter::{blend, share, Source, NAMES}, lang::{self, say, tr}, mods::{self, Ask, Page as Mods, Pick}, ra::Book, zip::{Entry, KINDS}};
+use std::{collections::HashMap, path::{Path, PathBuf}};
+
+pub const W: usize = 640;
+pub const H: usize = 360;
+pub type Screen = [u32; W * H];
+
+const BLACK: u32 = 0x08090D;
+const WHITE: u32 = 0xFFFFFF;
+const NIGHT: u32 = 0x12141B;
+const PANEL: u32 = 0x1D202B;
+const EDGE: u32 = 0x3A4056;
+const PALE: u32 = 0xC8CCDC;
+const GREY: u32 = 0x868CA0;
+const GOLD: u32 = 0xF2C14E;
+/// A colour for each region, in the order of `KINDS`.
+const REGION: [u32; 4] = [0x35B8C8, 0x4C8DF0, 0xE84858, 0x9BBC0F];
+/// One for each place of a saved state.
+pub const SLOTS: usize = 6;
+const CARD: [u32; SLOTS] = [0xE0488C, 0xF2C14E, 0x9BBC0F, 0x35B8C8, 0x7C78E8, 0xF07A3C];
+
+const ARROW: u8 = 96;
+const STAR: u8 = 97;
+#[rustfmt::skip]
+static FONT: [u64; 67] = [
+    0,0x183C3C1818001800,0x6C6C480000000000,0x6CFE6C6CFE6C0000,0x107CD07C16FC1000,0xC6CC183066C60000,0x386C3876DCCC7600,0x1818300000000000,
+    0x0C18303030180C00,0x30180C0C0C183000,0x00663CFF3C660000,0x0018187E18180000,0x0000000000181830,0x0000007E00000000,0x0000000000181800,0x060C183060C08000,
+    0x384CC6C6C6643800,0x1838181818187E00,0x7CC60E3C78E0FE00,0x7E0C183C06C67C00,0x1C3C6CCCFE0C0C00,0xFCC0FC0606C67C00,0x3C60C0FCC6C67C00,0xFEC60C1830303000,
+    0x7CC6C67CC6C67C00,0x7CC6C67E060C7800,0x0018180018180000,0x0018180018183000,0x0C18306030180C00,0x00007E007E000000,0x6030180C18306000,0x7CC60C1818001800,
+    0x7CC6DEDEDEC07C00,0x386CC6C6FEC6C600,0xFCC6C6FCC6C6FC00,0x3C66C0C0C0663C00,0xF8CCC6C6C6CCF800,0xFEC0C0FCC0C0FE00,0xFEC0C0FCC0C0C000,0x3E60C0CEC6663E00,
+    0xC6C6C6FEC6C6C600,0x7E18181818187E00,0x1E060606C6C67C00,0xC6CCD8F0F8DCCE00,0x6060606060607E00,0xC6EEFEFED6C6C600,0xC6E6F6FEDECEC600,0x7CC6C6C6C6C67C00,
+    0xFCC6C6C6FCC0C000,0x7CC6C6C6DECC7A00,0xFCC6C6CEF8DCCE00,0x78CCC07C06C67C00,0x7E18181818181800,0xC6C6C6C6C6C67C00,0xC6C6C6EE7C381000,0xC6C6D6FEFEEEC600,
+    0xC6EE7C387CEEC600,0x6666663C18181800,0xFE0E1C3870E0FE00,0x3C30303030303C00,0xC06030180C060200,0x3C0C0C0C0C0C3C00,0x10386CC600000000,0x00000000000000FE,
+    0x4060707870604000,0x1038FE7C386C4400,0x02060CD870200000,
+];
+
+/// In a picture `wide` dots wide.
+fn fill(s: &mut [u32], wide: usize, x: i32, y: i32, w: i32, h: i32, c: u32) {
+    let (from, to) = (x.clamp(0, wide as i32) as usize, (x + w).clamp(0, wide as i32) as usize);
+    if from < to { for row in s.chunks_exact_mut(wide).take((y + h).max(0) as usize).skip(y.max(0) as usize) { row[from..to].fill(c); } }
+}
+fn rect(s: &mut Screen, x: i32, y: i32, w: i32, h: i32, c: u32) { fill(s, W, x, y, w, h, c); }
+fn letter(s: &mut [u32], wide: usize, x: i32, y: i32, g: u8, c: u32, size: i32) {
+    let bits = FONT[(g as usize).wrapping_sub(32).min(66)];
+    for k in 0..64 { if bits >> (63 - k) & 1 != 0 { fill(s, wide, x + k % 8 * size, y + k / 8 * size, size, size, c); } }
+}
+fn glyph(s: &mut Screen, x: i32, y: i32, g: u8, c: u32, size: i32) { letter(s, W, x, y, g, c, size); }
+/// A picture `from`, `fw` dots wide, at any size and place: the same dots when the size is the same.
+fn paste(s: &mut [u32], wide: usize, [x, y, w, h]: [i32; 4], from: &[u32], fw: usize) {
+    if w <= 0 || h <= 0 || fw == 0 || from.len() < fw { return; }
+    let fh = from.len() / fw;
+    // Two points for each dot, both ways: smooth enough when it shrinks.
+    let two = |k: i32, n: i32, of: usize| [1, 3].map(|q| (k as usize * 4 + q) * of / (n as usize * 4));
+    let columns: Vec<[usize; 2]> = (x.max(0)..(x + w).min(wide as i32)).map(|i| two(i - x, w, fw)).collect();
+    let half = |a: u32, b: u32| (a & b) + ((a ^ b) >> 1 & 0x7F7F7F);
+    let (top, end) = (y.max(0) as usize, (y + h).clamp(0, (s.len() / wide) as i32) as usize);
+    if top >= end || columns.is_empty() { return; }
+    share(&mut s[top * wide..end * wide], wide, |first, part| for (j, row) in part.chunks_exact_mut(wide).enumerate() {
+        let [a, b] = two((top + first + j) as i32 - y, h, fh).map(|r| &from[r * fw..][..fw]);
+        let row = &mut row[x.max(0) as usize..];
+        if x == 0 && w as usize == fw && std::ptr::eq(a, b) { row[..fw].copy_from_slice(a); continue; }
+        for (o, &[l, r]) in row.iter_mut().zip(&columns) { *o = half(half(a[l], a[r]), half(b[l], b[r])); }
+    });
+}
+crate::vdp::wide! { fn tint(dots: &mut [u32], c: u32, n: u32) { for d in dots.iter_mut() { *d = blend(*d, c, n); } } }
+/// Upper case without accents, like most cartridges.
+fn fold(c: char) -> u8 {
+    match c {
+        'à' | 'â' | 'ä' | 'À' | 'Â' => b'A', 'é' | 'è' | 'ê' | 'ë' | 'É' | 'È' | 'Ê' => b'E', 'î' | 'ï' => b'I',
+        'ô' | 'ö' | 'ō' => b'O', 'ù' | 'û' | 'ü' | 'ū' => b'U', 'ç' | 'Ç' => b'C', '’' | '‘' | '`' => b'\'', '“' | '”' | '«' | '»' => b'"', '…' => b'.', '\u{A0}' => b' ', '•' => b'-', '~' | '–' => b'-',
+        ' '..='z' => c.to_ascii_uppercase() as u8, _ => b'?',
+    }
+}
+fn text(s: &mut Screen, x: i32, y: i32, t: &str, c: u32) { for (i, ch) in t.chars().enumerate() { glyph(s, x + i as i32 * 8, y, fold(ch), c, 1); } }
+/// At most `n` characters; a selected line that is too long slides.
+fn fitted(t: &str, n: usize, slide: Option<u32>) -> String {
+    let len = t.chars().count();
+    if len <= n { return t.into(); }
+    let Some(tick) = slide else { return t.chars().take(n - 1).chain(['.']).collect() };
+    let turn = len - n + 8;
+    t.chars().skip((tick as usize / 10 % turn).saturating_sub(4).min(len - n)).take(n).collect()
+}
+
+/// Rounded corners, with an edge.
+fn round(s: &mut Screen, x: i32, y: i32, w: i32, h: i32, r: i32, c: u32) {
+    for j in 0..h {
+        // How far the line starts from the side, in the corners.
+        let d = (r - 1 - j).max(j - (h - r)).max(0);
+        let cut = if d == 0 { 0 } else { r - ((r * r - d * d).max(0) as f32).sqrt().round() as i32 };
+        rect(s, x + cut, y + j, w - 2 * cut, 1, c);
+    }
+}
+fn panel(s: &mut Screen, x: i32, y: i32, w: i32, h: i32, edge: u32) { round(s, x, y, w, h, 6, edge); round(s, x + 1, y + 1, w - 2, h - 2, 5, PANEL); }
+fn middle(s: &mut Screen, x: i32, y: i32, t: &str, c: u32) { text(s, x - t.chars().count() as i32 * 4, y, t, c); }
+
+#[derive(Default, Clone)]
+pub struct Input {
+    pub up: bool, pub down: bool, pub left: bool, pub right: bool, pub ok: bool, pub back: bool, pub menu: bool,
+    pub page_up: bool, pub page_down: bool, pub erase: bool,
+    pub text: String,
+    /// Last key pressed, as a Windows virtual key.
+    pub key: Option<u16>,
+}
+
+/// Buttons in the order of the consoles, from the lowest bit up.
+pub const BUTTONS: [&str; 12] = ["A", "B", "C", "X", "Y", "Z", "START", "MODE", "DROITE", "GAUCHE", "HAUT", "BAS"];
+pub type Keys = [u16; 12];
+/// Places on the keyboard, whatever is printed on the keys.
+pub const PLACES: Keys = [0x2C, 0x2D, 0x2E, 0x1E, 0x1F, 0x20, 0x1C, 0x2A, 0x14D, 0x14B, 0x148, 0x150];
+
+fn key_name(k: u16) -> String {
+    match k {
+        0x30..=0x39 | 0x41..=0x5A => (k as u8 as char).to_string(),
+        0x60..=0x69 => say!("PAVE {}", k - 0x60), 0x70..=0x7B => format!("F{}", k - 0x6F),
+        0 => tr("D'ORIGINE").into(), 0x0D => tr("ENTREE").into(), 0x10 => tr("MAJ").into(), 0x11 => tr("CTRL").into(), 0x12 => "ALT".into(), 0x20 => tr("ESPACE").into(), 0x09 => "TAB".into(), 0x08 => tr("RETOUR").into(),
+        0x25 => tr("GAUCHE").into(), 0x26 => tr("HAUT").into(), 0x27 => tr("DROITE").into(), 0x28 => tr("BAS").into(),
+        _ => say!("TOUCHE {}", k),
+    }
+}
+
+/// Choices of the settings: what they say, and what they do.
+/// Clocks for each one of the 68000: fewer make it faster, against the slowdowns of the games.
+pub const CPU: [(&str, u32); 4] = [("D'ORIGINE", 7), ("X1,4 (MOINS DE RALENTIS)", 5), ("X1,75", 4), ("X2,3", 3)];
+/// In the order of `Console::place`.
+pub const PLACE: [&str; 4] = ["CELLE DU JEU", "USA (60 HZ)", "JAPON (60 HZ)", "EUROPE (50 HZ)"];
+pub const AHEAD: [&str; 4] = ["D'ORIGINE", "1 IMAGE PLUS TOT", "2 IMAGES PLUS TOT", "3 IMAGES PLUS TOT"];
+pub const FAST: [u32; 3] = [2, 4, 8];
+/// An achievement won that the server does not know yet: player, number, hash of the game, and when.
+#[derive(Clone, PartialEq)]
+pub struct Waiting { pub user: String, pub id: u32, pub hash: String, pub when: u64 }
+
+#[derive(Clone, PartialEq)]
+pub struct Config {
+    /// Of the games, and of the mods if they are not beside the settings.
+    pub dir: PathBuf, pub mods: PathBuf, pub full: bool,
+    /// Numbers in `filter::NAMES`, `CPU`, `PLACE`, `AHEAD`, `FAST`, `lang::NAMES`.
+    pub filter: u8, pub cpu: u8, pub place: u8, pub ahead: u8, pub fast: u8, pub lang: u8,
+    /// Colours as the console gives them; every sprite shown; sound smoothed by the console; pads with six buttons; the
+    /// keyboard is the second player.
+    pub tint: bool, pub all: bool, pub soft: bool, pub six: bool, pub second: bool,
+    /// 0 to 10.
+    pub volume: u8,
+    /// 0 for the usual one.
+    pub keys: Keys,
+    pub favorites: Vec<String>, pub recents: Vec<String>,
+    /// RetroAchievements: the token stands for the password, which is never kept.
+    pub user: String, pub token: String, pub waiting: Vec<Waiting>,
+    /// Not written: name and password to try, and what the server said.
+    pub ask: Option<(String, String)>, pub said: String,
+}
+impl Default for Config {
+    fn default() -> Config {
+        Config { dir: PathBuf::new(), mods: PathBuf::new(), full: false, filter: 0, cpu: 0, place: 0, ahead: 0, fast: 1, lang: 0, tint: true, all: false, soft: true, six: true, second: false, volume: 10, keys: [0; 12], favorites: vec![], recents: vec![],
+            user: String::new(), token: String::new(), waiting: vec![], ask: None, said: String::new() }
+    }
+}
+impl Config {
+    pub fn read(t: &str) -> Config {
+        let mut c = Config::default();
+        for (k, v) in t.lines().filter_map(|l| l.split_once('=')) {
+            let below = |n: usize, or: u8| v.parse().ok().filter(|&f: &u8| (f as usize) < n).unwrap_or(or);
+            match k {
+                "dossier" => c.dir = v.into(),
+                "dossier_mods" => c.mods = v.into(),
+                "plein_ecran" => c.full = v == "1",
+                "filtre" => c.filter = below(NAMES.len(), 0),
+                "processeur" => c.cpu = below(CPU.len(), 0),
+                "region" => c.place = below(PLACE.len(), 0),
+                "avance" => c.ahead = below(AHEAD.len(), 0),
+                "rapide" => c.fast = below(FAST.len(), 1),
+                "langue" => c.lang = below(lang::NAMES.len(), 0),
+                "couleurs_console" => c.tint = v == "1",
+                "sprites_tous" => c.all = v == "1",
+                "adouci" => c.soft = v == "1",
+                "six_boutons" => c.six = v == "1",
+                "clavier_joueur_2" => c.second = v == "1",
+                "volume" => c.volume = below(11, 10),
+                "touches" => { let list: Vec<u16> = v.split(' ').filter_map(|k| k.parse().ok()).collect(); if let Ok(list) = list.try_into() { c.keys = list; } }
+                "favori" => c.favorites.push(v.into()),
+                "recent" => c.recents.push(v.into()),
+                "compte" => c.user = v.into(),
+                "jeton" => c.token = v.into(),
+                "attente" => if let [user, id, hash, when] = v.split(' ').collect::<Vec<_>>()[..] {
+                    if let (Ok(id), Ok(when)) = (id.parse(), when.parse()) { c.waiting.push(Waiting { user: user.into(), id, hash: hash.into(), when }); }
+                },
+                _ => {}
+            }
+        }
+        c
+    }
+    pub fn write(&self) -> String {
+        let mut t = format!("dossier={}\ndossier_mods={}\nplein_ecran={}\nfiltre={}\nprocesseur={}\nregion={}\navance={}\nrapide={}\nlangue={}\ncouleurs_console={}\nsprites_tous={}\nadouci={}\nsix_boutons={}\nclavier_joueur_2={}\nvolume={}\ntouches={}\ncompte={}\njeton={}\n", self.dir.display(), self.mods.display(), self.full as u8, self.filter, self.cpu, self.place, self.ahead, self.fast, self.lang, self.tint as u8, self.all as u8, self.soft as u8, self.six as u8, self.second as u8, self.volume, self.keys.map(|k| k.to_string()).join(" "), self.user, self.token);
+        for f in &self.favorites { t += &format!("favori={f}\n"); }
+        for r in &self.recents { t += &format!("recent={r}\n"); }
+        for w in &self.waiting { t += &format!("attente={} {} {} {}\n", w.user, w.id, w.hash, w.when); }
+        t
+    }
+}
+
+fn step(at: usize, n: usize, i: &Input) -> usize {
+    if n == 0 { return 0; }
+    if i.down { (at + 1) % n } else if i.up { (at + n - 1) % n } else { at }
+}
+/// `at`, one step further or back among `n`.
+fn turn(at: u8, n: usize, back: bool) -> u8 { ((at as usize + if back { n - 1 } else { 1 }) % n) as u8 }
+
+/// Settings shared by the launcher and the pause menu.
+#[derive(Clone, Copy, PartialEq)]
+enum Page { Settings, Keys, Account, Help, /** For the launcher to show. */ Disk }
+struct Settings { /** In the launcher: one more line. */ home: bool, page: Page, at: usize, waiting: bool, user: String, pass: String }
+const SETTINGS: usize = 17;
+/// Line of the keys; the account comes next, then the help.
+const KEYS: usize = 14;
+/// The other keys, on the keyboard and on the pad.
+pub const HELP: [(&str, &str); 9] = [("MENU", "ECHAP"), ("PLEIN ECRAN", "F11"), ("SAUVER L'ETAT", "F5"), ("CHARGER L'ETAT", "F7"), ("AVANCE RAPIDE", "TENIR TAB"),
+    ("REVENIR EN ARRIERE", "TENIR RETOUR"), ("MANETTE: MENU", "BACK+START"), ("MANETTE: RAPIDE", "GACHETTE DROITE"), ("MANETTE: REVENIR", "GACHETTE GAUCHE")];
+
+impl Settings {
+    fn new() -> Settings { Settings { home: false, page: Page::Settings, at: 0, waiting: false, user: String::new(), pass: String::new() } }
+    /// True once left.
+    fn update(&mut self, i: &Input, c: &mut Config) -> bool {
+        match self.page {
+            Page::Keys => {
+                if self.waiting {
+                    match i.key { Some(0x1B) => self.waiting = false, Some(k) => { c.keys[self.at] = k; self.waiting = false; } None => {} }
+                    return false;
+                }
+                if i.back { self.page = Page::Settings; self.at = KEYS; return false; }
+                if i.ok { if self.at == BUTTONS.len() { c.keys = [0; 12]; } else { self.waiting = true; } }
+                self.at = step(self.at, BUTTONS.len() + 1, i);
+            }
+            Page::Account => {
+                if i.back { *self = Settings { home: self.home, at: KEYS + 1, ..Settings::new() }; return false; }
+                if !c.token.is_empty() { if i.ok { c.token.clear(); c.said.clear(); } return false; }
+                let field = match self.at { 0 => Some(&mut self.user), 1 => Some(&mut self.pass), _ => None };
+                if let Some(f) = field { if i.erase { f.pop(); } if f.chars().count() < 64 { *f += &i.text; } }
+                if i.ok {
+                    if self.at < 2 { self.at += 1; }
+                    else if !self.user.is_empty() && !self.pass.is_empty() { c.ask = Some((self.user.trim().into(), std::mem::take(&mut self.pass))); c.said = tr("CONNEXION...").into(); }
+                    else { c.said = tr("NOM ET MOT DE PASSE, SVP").into(); }
+                    return false;
+                }
+                self.at = step(self.at, 3, &Input { down: i.down || i.menu, ..i.clone() });
+            }
+            Page::Disk => {}
+            Page::Help => if i.back || i.ok { self.page = Page::Settings; },
+            Page::Settings => {
+                if i.back { return true; }
+                let less = i.left;
+                if i.right || i.ok || less {
+                    match self.at {
+                        0 => c.full = !c.full,
+                        1 => c.volume = if less { c.volume.saturating_sub(1) } else if i.ok && c.volume == 10 { 0 } else { (c.volume + 1).min(10) },
+                        2 => c.filter = turn(c.filter, NAMES.len(), less),
+                        3 => c.tint = !c.tint,
+                        4 => c.all = !c.all,
+                        5 => c.soft = !c.soft,
+                        6 => c.cpu = turn(c.cpu, CPU.len(), less),
+                        7 => c.ahead = turn(c.ahead, AHEAD.len(), less),
+                        8 => c.fast = turn(c.fast, FAST.len(), less),
+                        9 => c.place = turn(c.place, PLACE.len(), less),
+                        10 => c.six = !c.six,
+                        11 => c.second = !c.second,
+                        12 => c.lang = turn(c.lang, lang::NAMES.len(), less),
+                        _ if !i.ok => {}
+                        13 => *c = Config { dir: c.dir.clone(), mods: c.mods.clone(), full: c.full, lang: c.lang, keys: c.keys, favorites: std::mem::take(&mut c.favorites), recents: std::mem::take(&mut c.recents), user: std::mem::take(&mut c.user), token: std::mem::take(&mut c.token), waiting: std::mem::take(&mut c.waiting), ..Config::default() },
+                        KEYS => { self.page = Page::Keys; self.at = 0; return false; }
+                        15 => { *self = Settings { home: self.home, page: Page::Account, user: c.user.clone(), ..Settings::new() }; return false; }
+                        16 => { self.page = Page::Help; return false; }
+                        _ => { self.page = Page::Disk; return false; }
+                    }
+                }
+                self.at = step(self.at, SETTINGS + self.home as usize, i);
+            }
+        }
+        false
+    }
+    fn draw(&self, s: &mut Screen, c: &Config, tick: u32) {
+        let line = |a: &str, b: &str| (a.to_string(), b.to_string());
+        let either = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no };
+        match self.page {
+            Page::Disk => {}
+            Page::Settings => menu(s, tr("REGLAGES"), &[line(tr("PLEIN ECRAN"), either(c.full, tr("OUI"), tr("NON"))), line(tr("VOLUME"), &format!("{}/10", c.volume)),
+                line(tr("FILTRE"), tr(NAMES[c.filter as usize])), line(tr("COULEURS"), either(c.tint, tr("COMME LA CONSOLE"), tr("VIVES"))), line(tr("SPRITES"), either(c.all, tr("SANS CLIGNOTEMENT"), tr("D'ORIGINE"))),
+                line(tr("SON"), either(c.soft, tr("COMME LA CONSOLE"), tr("CLAIR"))), line(tr("PROCESSEUR"), tr(CPU[c.cpu as usize].0)), line(tr("REPONSE"), tr(AHEAD[c.ahead as usize])),
+                line(tr("AVANCE RAPIDE"), &format!("X{}", FAST[c.fast as usize])), line(tr("REGION (AU DEPART)"), tr(PLACE[c.place as usize])), line(tr("MANETTES"), either(c.six, tr("6 BOUTONS"), tr("3 BOUTONS"))), line(tr("CLAVIER"), either(c.second, tr("JOUEUR 2"), tr("JOUEUR 1"))), line(tr("LANGUE"), tr(lang::NAMES[c.lang as usize])), line(tr("REGLAGES D'ORIGINE"), ""), line(tr("TOUCHES"), "..."), line("RETROACHIEVEMENTS", if c.token.is_empty() { tr("NON CONNECTE") } else { &c.user }), line(tr("AUTRES COMMANDES"), "..."), line(tr("ESPACE DISQUE DES MODS"), "...")][..SETTINGS + self.home as usize], self.at, tick),
+            Page::Keys => {
+                let mut l: Vec<_> = (0..BUTTONS.len()).map(|b| (tr(BUTTONS[b]).to_string(), if self.waiting && b == self.at { tr("APPUYEZ...").into() } else { key_name(c.keys[b]) })).collect();
+                l.push(line(tr("REMETTRE A ZERO"), ""));
+                menu(s, tr("TOUCHES"), &l, self.at, tick);
+            }
+            Page::Help => menu(s, tr("AUTRES COMMANDES"), &HELP.map(|l| line(tr(l.0), tr(l.1))), usize::MAX, tick),
+            Page::Account => {
+                let blink = |k: usize| if self.at == k && tick / 20 % 2 == 0 { "_" } else { "" };
+                let end = |t: String| { let n = t.chars().count(); t.chars().skip(n.saturating_sub(22)).collect::<String>() };
+                if c.token.is_empty() {
+                    menu(s, "RETROACHIEVEMENTS", &[(tr("NOM").into(), end(format!("{}{}", self.user, blink(0)))), (tr("MOT DE PASSE").into(), end(format!("{}{}", "*".repeat(self.pass.chars().count()), blink(1)))), line(tr("SE CONNECTER"), "")], self.at, tick);
+                } else { menu(s, "RETROACHIEVEMENTS", &[line(tr("SE DECONNECTER"), &c.user)], 0, tick); }
+                middle(s, 320, 232, &c.said, GOLD);
+                middle(s, 320, 248, tr("LE MOT DE PASSE N'EST PAS CONSERVE"), PALE);
+            }
+        }
+    }
+}
+
+/// Writes a message at the bottom left of a finished picture, `w` dots wide.
+pub fn stamp(dots: &mut [u32], w: usize, t: &str) {
+    let h = (dots.len() / w) as i32;
+    let size = (h / 240).max(1);
+    fill(dots, w, 8 * size, h - 20 * size, (t.chars().count() as i32 * 8 + 4) * size, 12 * size, BLACK);
+    for (k, c) in t.chars().enumerate() { letter(dots, w, (10 + k as i32 * 8) * size, h - 18 * size, fold(c), WHITE, size); }
+}
+
+/// Pictures of the achievements by name; none when they cannot be had.
+pub type Badges = HashMap<String, Option<(usize, Vec<u32>)>>;
+/// An achievement just won: slides in at the top, stays, and leaves.
+pub struct Toast { pub title: String, pub text: String, pub badge: String, pub at: u32 }
+impl Toast {
+    const MOVE: u32 = 20;
+    const STAY: u32 = 240;
+    pub fn new(title: String, text: String, badge: String) -> Toast { Toast { title, text, badge, at: 0 } }
+    /// Over a finished picture, `w` dots wide; false once it is over.
+    pub fn draw(&mut self, dots: &mut [u32], w: usize, badges: &Badges) -> bool {
+        let (wide, size) = (w as i32, (dots.len() as i32 / w as i32 / 240).max(1));
+        // On a narrow window the end of the words goes.
+        let n = (((wide / size - 60) / 8).max(4) as usize).min(self.title.chars().count().max(self.text.chars().count()).clamp(16, 38));
+        let (tw, th) = ((n as i32 * 8 + 48) * size, 40 * size);
+        let shown = slow(self.at + 1, Self::MOVE) - slow(self.at.saturating_sub(Self::MOVE + Self::STAY), Self::MOVE);
+        let (x, y) = ((wide - tw) / 2, (shown * (th + 8 * size) as f32) as i32 - th);
+        fill(dots, w, x - size, y - size, tw + 2 * size, th + 2 * size, GOLD);
+        fill(dots, w, x, y, tw, th, BLACK);
+        match badges.get(&self.badge) {
+            Some(Some((bw, b))) => paste(dots, w, [x + 4 * size, y + 4 * size, 32 * size, 32 * size], b, *bw),
+            _ => letter(dots, w, x + 8 * size, y + 8 * size, STAR, GOLD, 3 * size),
+        }
+        for (t, dy, c) in [(&self.title, 9, GOLD), (&self.text, 23, WHITE)] {
+            for (k, ch) in fitted(t, n, Some(self.at)).chars().enumerate() { letter(dots, w, x + (42 + k as i32 * 8) * size, y + dy * size, fold(ch), c, size); }
+        }
+        self.at += 1;
+        self.at < 2 * Self::MOVE + Self::STAY
+    }
+}
+
+/// The picture kept with a state, of the size of the screen of the console.
+pub struct Slot { pub shot: Vec<u32>, pub wide: usize, /** Seconds since then. */ pub age: u64 }
+pub type Slots = [Option<Slot>; SLOTS];
+fn ago(age: u64) -> String { match age { 0..60 => tr("A L'INSTANT").into(), a @ 60..3600 => say!("IL Y A {} MIN", a / 60), a @ 3600..86400 => say!("IL Y A {} H", a / 3600), a => say!("IL Y A {} J", a / 86400) } }
+
+/// Two notes go up when a state is saved, down when it comes back, for `n` samples of `rate` a second.
+pub fn chime(up: bool, rate: u32) -> Vec<[i16; 2]> {
+    let n = rate / 5;
+    (0..n).map(|k| {
+        let first = k < n / 3;
+        let t = (if first { k } else { k - n / 3 }) as f32 / rate as f32;
+        let v = (t * if first == up { 784.0 } else { 1175.0 } * std::f32::consts::TAU).sin() * (-t * 22.0).exp() * 5000.0;
+        [v as i16; 2]
+    }).collect()
+}
+
+/// From 0 to 1, slower and slower.
+fn slow(at: u32, n: u32) -> f32 { let t = 1.0 - (at as f32 / n as f32).min(1.0); 1.0 - t * t * t }
+fn between(a: [i32; 4], b: [i32; 4], t: f32) -> [i32; 4] { std::array::from_fn(|k| a[k] + ((b[k] - a[k]) as f32 * t).round() as i32) }
+
+/// Over the game: the picture shrinks into a card when a state is saved, and grows out of it when it comes back.
+/// Each picture comes with its width.
+pub struct Effect { save: bool, slot: usize, before: (Vec<u32>, usize), after: (Vec<u32>, usize), at: u32 }
+impl Effect {
+    /// Pictures for the card to move, for it to be read, and to leave.
+    const MOVE: u32 = 24;
+    const STAY: u32 = 80;
+    const LEAVE: u32 = 14;
+    pub fn saved(slot: usize, shot: (Vec<u32>, usize)) -> Effect { Effect { save: true, slot, before: (vec![], 0), after: shot, at: 0 } }
+    /// From the picture that is left to the one of the state.
+    pub fn loaded(slot: usize, mut before: (Vec<u32>, usize), after: (Vec<u32>, usize)) -> Effect { tint(&mut before.0, 0, 128); Effect { save: false, slot, before, after, at: 0 } }
+    /// The game waits until its picture is there.
+    pub fn holds(&self) -> bool { !self.save && self.at < Self::MOVE }
+    /// Over a finished picture, `w` dots wide; false once it is over.
+    pub fn draw(&mut self, dots: &mut [u32], w: usize) -> bool {
+        let (wide, h) = (w as i32, (dots.len() / w) as i32);
+        let size = (h / 240).max(1);
+        let color = CARD[self.slot % SLOTS];
+        // The name goes below the card.
+        let name = say!("ETAT {} {}", self.slot + 1, if self.save { tr("SAUVE") } else { tr("CHARGE") });
+        let cw = (name.len() as i32 * 8 + 28) * size;
+        let (bar, ch) = (16 * size, cw * h / wide);
+        let away = slow((self.at + 1).saturating_sub(Self::MOVE + Self::STAY), Self::LEAVE);
+        let x = wide - cw - 8 * size + (away * (cw + 12 * size) as f32) as i32;
+        let (full, card) = ([0, 0, wide, h], [x, h - ch - bar - 8 * size, cw, ch]);
+        let t = slow(self.at, Self::MOVE);
+        let place = if self.save { between(full, card, t) } else { between(card, full, t * t) };
+        if self.holds() {
+            paste(dots, w, full, &self.before.0, self.before.1);
+        }
+        if self.save || self.holds() {
+            let [x, y, cw, ch] = place;
+            let edge = 2 * size;
+            fill(dots, w, x - edge, y - edge, cw + 2 * edge, ch + 2 * edge, color);
+            paste(dots, w, place, &self.after.0, self.after.1);
+        }
+        if !self.holds() && self.at >= Self::MOVE * 2 / 3 {
+            let (x, y) = (card[0] - 2 * size, h - bar - 8 * size);
+            fill(dots, w, x, y, cw + 4 * size, bar, color);
+            fill(dots, w, x + 2 * size, y + 2 * size, cw, bar - 4 * size, BLACK);
+            for (k, c) in name.chars().enumerate() { letter(dots, w, x + (8 + k as i32 * 8) * size, y + 4 * size, fold(c), WHITE, size); }
+        }
+        // A single soft flash.
+        let flash = if self.save { 8u32.saturating_sub(self.at) * 14 } else { 0 };
+        if flash > 0 { share(dots, w, |_, part| tint(part, WHITE, flash)); }
+        self.at += 1;
+        self.at < Self::MOVE + Self::STAY + Self::LEAVE
+    }
+}
+
+/// Choice of a place for a state, over a paused game: cards that slide, the chosen one in front.
+struct Picker { save: bool, at: usize, /** Where the cards are, on their way to `at`. */ glide: f32, tick: u32, refused: u32 }
+impl Picker {
+    fn new(save: bool, at: usize) -> Picker { Picker { save, at, glide: at as f32, tick: 0, refused: 0 } }
+    /// The place chosen, or none to leave.
+    fn update(&mut self, i: &Input, slots: &Slots) -> Option<Option<usize>> {
+        self.tick += 1;
+        self.refused = self.refused.saturating_sub(1);
+        self.glide += (self.at as f32 - self.glide) * 0.25;
+        if i.back { return Some(None); }
+        if i.ok { if self.save || slots[self.at].is_some() { return Some(Some(self.at)); } self.refused = 16; }
+        if i.right && self.at + 1 < SLOTS { self.at += 1; } else if i.left && self.at > 0 { self.at -= 1; }
+        None
+    }
+    fn draw(&self, s: &mut Screen, slots: &Slots, shape: (usize, usize)) {
+        for (y, h) in [(36, 26), (288, 48)] { rect(s, 0, y, W as i32, h, BLACK); rect(s, 0, y, W as i32, 1, CARD[self.at]); rect(s, 0, y + h - 1, W as i32, 1, CARD[self.at]); }
+        middle(s, 320, 45, if self.save { tr("SAUVER L'ETAT") } else { tr("CHARGER L'ETAT") }, WHITE);
+        // The farthest first: those in front cover them.
+        let mut order: Vec<usize> = (0..SLOTS).collect();
+        order.sort_by(|&a, &b| (b as f32 - self.glide).abs().total_cmp(&(a as f32 - self.glide).abs()));
+        let high = 168.0;
+        let wide = high * shape.0 as f32 / shape.1 as f32;
+        for k in order {
+            let d = k as f32 - self.glide;
+            let near = 1.0 - d.abs().min(1.0);
+            let grow = 0.52 + 0.48 * near - 0.05 * (d.abs() - 1.0).clamp(0.0, 3.0);
+            // They come up one after the other; an empty one shakes its head.
+            let up = (240.0 * (1.0 - slow(self.tick.saturating_sub(k as u32 * 3), 18))) as i32;
+            let shake = if k == self.at && self.refused > 0 { [0, 4, 0, -4][self.refused as usize % 4] } else { 0 };
+            let side = d.clamp(-1.0, 1.0) * wide * 0.78 + (d - d.clamp(-1.0, 1.0)) * wide * 0.4;
+            let (w, h) = ((wide * grow) as i32, (high * grow) as i32);
+            let (x, y) = (320 + side as i32 - w / 2 + shake, 174 - h / 2 + up);
+            let edge = if near > 0.5 { 3 } else { 1 };
+            rect(s, x - edge, y - edge, w + 2 * edge, h + 2 * edge, blend(EDGE, CARD[k], (near * 256.0) as u32));
+            match &slots[k] {
+                Some(l) => paste(s, W, [x, y, w, h], &l.shot, l.wide),
+                None => { rect(s, x, y, w, h, PANEL); middle(s, x + w / 2, y + h / 2 - 4, tr("VIDE"), GREY); }
+            }
+            let dark = ((1.0 - near) * 130.0) as u32;
+            if dark > 0 { for row in s.chunks_exact_mut(W).take((y + h).clamp(0, H as i32) as usize).skip(y.max(0) as usize) { tint(&mut row[x.clamp(0, W as i32) as usize..(x + w).clamp(0, W as i32) as usize], BLACK, dark); } }
+            rect(s, x, y, 14, 14, CARD[k]);
+            glyph(s, x + 3, y + 3, b'1' + k as u8, BLACK, 1);
+        }
+        middle(s, 320, 296, &slots[self.at].as_ref().map_or(tr("EMPLACEMENT VIDE").into(), |l| ago(l.age)), WHITE);
+        for k in 0..SLOTS { let on = k == self.at; rect(s, 320 - SLOTS as i32 * 6 + k as i32 * 12 + 2, 309, 8, 3, if on { CARD[k] } else { EDGE }); }
+        middle(s, 320, 319, if self.save { tr("ENTREE:SAUVER ICI  ECHAP:RETOUR") } else { tr("ENTREE:CHARGER  ECHAP:RETOUR") }, GREY);
+    }
+}
+/// The picture of a game among the menus.
+pub fn picture(s: &mut Screen, from: &Source, (x, y, w, h): (usize, usize, usize, usize), dark: bool) {
+    for j in 0..h { for i in 0..w { let c = from.small(i, j, w, h); s[(y + j) * W + x + i] = if dark { c >> 2 & 0x3F3F3F } else { c }; } }
+}
+
+/// Centred window.
+fn menu(s: &mut Screen, title: &str, lines: &[(String, String)], at: usize, tick: u32) {
+    let (w, h) = (336, 44 + lines.len() as i32 * 16);
+    let (x, y) = ((W as i32 - w) / 2, (H as i32 - h) / 2);
+    panel(s, x, y, w, h, GREY);
+    middle(s, 320, y + 12, &fitted(title, 38, Some(tick)), GOLD);
+    for (k, (name, value)) in lines.iter().enumerate() {
+        let (ly, on) = (y + 32 + k as i32 * 16, k == at);
+        if on { rect(s, x + 6, ly - 4, w - 12, 16, EDGE); if tick / 16 % 4 != 3 { glyph(s, x + 12, ly, ARROW, GOLD, 1); } }
+        let c = if on { WHITE } else { PALE };
+        text(s, x + 26, ly, name, c);
+        text(s, x + w - 14 - value.chars().count() as i32 * 8, ly, value, c);
+    }
+}
+
+/// The achievements of the game, the chosen one on top with its picture.
+struct Trophies { at: usize, tick: u32 }
+impl Trophies {
+    const ROWS: usize = 14;
+    fn draw(&self, s: &mut Screen, book: &Book, badges: &Badges) {
+        panel(s, 60, 20, 520, 320, GREY);
+        let Some(t) = book.list.get(self.at) else { return };
+        rect(s, 76, 34, 68, 68, if t.got { GOLD } else { EDGE });
+        rect(s, 78, 36, 64, 64, BLACK);
+        if let Some(Some((w, b))) = badges.get(&t.badge) { paste(s, W, [78, 36, 64, 64], b, *w); }
+        text(s, 156, 38, &fitted(&t.title, 50, Some(self.tick)), if t.got { GOLD } else { WHITE });
+        text(s, 156, 54, &fitted(&t.text, 50, Some(self.tick)), PALE);
+        let state = if t.got { tr("GAGNE").into() } else if let Some(t) = &t.trigger { t.measured.filter(|m| m.1 > 0).map_or(tr("A GAGNER").into(), |(n, of)| say!("{} SUR {}", n.min(of), of)) } else { tr("NON PRIS EN CHARGE").to_string() };
+        text(s, 156, 74, &say!("{} POINTS   {}", t.points, state), GREY);
+        // How much of the game is done.
+        let (got, all) = (book.got(), book.list.len());
+        rect(s, 156, 92, 400, 6, EDGE);
+        rect(s, 156, 92, (400 * got / all) as i32, 6, GOLD);
+        let top = self.at.saturating_sub(Self::ROWS / 2).min(all.saturating_sub(Self::ROWS));
+        for (row, t) in book.list.iter().skip(top).take(Self::ROWS).enumerate() {
+            let (y, on) = (114 + row as i32 * 15, top + row == self.at);
+            if on { rect(s, 70, y - 3, 500, 14, EDGE); }
+            glyph(s, 78, y, STAR, if t.got { GOLD } else { EDGE }, 1);
+            text(s, 94, y, &fitted(&t.title, 52, None), if on { WHITE } else if t.got { PALE } else { GREY });
+            let p = t.points.to_string();
+            text(s, 560 - p.len() as i32 * 8, y, &p, GREY);
+        }
+        middle(s, 320, 327, &say!("{} SUR {}", got, all), GREY);
+    }
+}
+
+#[derive(PartialEq, Debug)]
+pub enum Choice { Stay, Resume, Save(usize), Load(usize), Reset, Quit }
+/// Menu shown over a paused game.
+pub struct Pause { at: usize, settings: Option<Settings>, picker: Option<Picker>, trophies: Option<Trophies>, slots: Slots, slot: usize, from_launcher: bool }
+impl Pause {
+    /// `slot`: the last place used.
+    pub fn new(from_launcher: bool, slots: Slots, slot: usize) -> Pause { Pause { at: 0, settings: None, picker: None, trophies: None, slots, slot, from_launcher } }
+    pub fn update(&mut self, i: &Input, c: &mut Config, book: &Book) -> Choice {
+        if let Some(p) = &mut self.settings { if p.update(i, c) { self.settings = None; } return Choice::Stay; }
+        if let Some(t) = &mut self.trophies {
+            t.tick += 1;
+            let (at, last) = (t.at, book.list.len().saturating_sub(1));
+            t.at = if i.page_down { (at + Trophies::ROWS).min(last) } else if i.page_up { at.saturating_sub(Trophies::ROWS) } else { step(at.min(last), last + 1, i) };
+            if t.at != at { t.tick = 0; }
+            if i.back { self.trophies = None; }
+            return Choice::Stay;
+        }
+        if let Some(p) = &mut self.picker {
+            let save = p.save;
+            return match p.update(i, &self.slots) {
+                None => Choice::Stay,
+                Some(None) => { self.picker = None; Choice::Stay }
+                Some(Some(k)) => if save { Choice::Save(k) } else { Choice::Load(k) },
+            };
+        }
+        if i.back { return Choice::Resume; }
+        if i.ok {
+            match self.at {
+                0 => return Choice::Resume,
+                1 | 2 => { self.picker = Some(Picker::new(self.at == 1, self.slot)); return Choice::Stay; }
+                3 => { if !book.list.is_empty() { self.trophies = Some(Trophies { at: 0, tick: 0 }); } }
+                4 => self.settings = Some(Settings::new()),
+                5 => return Choice::Reset,
+                _ => return Choice::Quit,
+            }
+        }
+        self.at = step(self.at, 7, i);
+        Choice::Stay
+    }
+    /// The picture of the achievement being read.
+    pub fn badge<'a>(&self, book: &'a Book) -> Option<&'a str> { Some(&book.list.get(self.trophies.as_ref()?.at)?.badge) }
+    /// Over the picture of the game, `shape` dots large.
+    pub fn draw(&self, s: &mut Screen, c: &Config, title: &str, shape: (usize, usize), (book, badges): (&Book, &Badges), tick: u32) {
+        if let Some(p) = &self.settings { return p.draw(s, c, tick); }
+        if let Some(p) = &self.picker { return p.draw(s, &self.slots, shape); }
+        if let Some(t) = &self.trophies { return t.draw(s, book, badges); }
+        let won = if c.token.is_empty() { tr("NON CONNECTE").into() } else if book.list.is_empty() { tr("AUCUN").into() } else { format!("{}/{}", book.got(), book.list.len()) };
+        let quit = if self.from_launcher { tr("RETOUR AU LANCEUR") } else { tr("QUITTER") };
+        let lines = [(tr("REPRENDRE"), ""), (tr("SAUVER L'ETAT"), "F5"), (tr("CHARGER L'ETAT"), "F7"), (tr("SUCCES"), won.as_str()), (tr("REGLAGES"), ""), (tr("RECOMMENCER"), ""), (quit, "")].map(|l| (l.0.to_string(), l.1.to_string()));
+        menu(s, title, &lines, self.at, tick);
+        middle(s, 320, 280, tr("EN JEU, TENIR TAB: AVANCE RAPIDE"), PALE);
+        middle(s, 320, 296, tr("TENIR RETOUR ARRIERE: REVENIR EN ARRIERE"), PALE);
+    }
+}
+
+/// A television with the console below it; the place of the picture is returned. `on`: their lights.
+fn television(s: &mut Screen, on: bool) -> (usize, usize, usize, usize) {
+    let light = if on { 0xF03030 } else { 0x40202A };
+    round(s, 318, 54, 316, 236, 10, 0x3A3D48);
+    round(s, 320, 55, 312, 233, 9, 0x23252D);
+    round(s, 327, 58, 298, 228, 5, BLACK);
+    // The console: its round lid, the slot, the switches and the light.
+    round(s, 388, 293, 176, 24, 7, 0x4A4D59);
+    round(s, 389, 294, 174, 22, 6, 0x17181E);
+    round(s, 440, 291, 72, 24, 12, 0x2B2D37);
+    rect(s, 452, 299, 48, 4, BLACK);
+    rect(s, 452, 306, 48, 1, 0x4A4D59);
+    for x in [404, 416] { rect(s, x, 300, 6, 9, 0x5A5D6B); }
+    rect(s, 526, 303, 24, 2, light);
+    (330, 60, 292, 224)
+}
+
+pub struct Game {
+    pub entry: Entry,
+    /// Has a saved state: only known for the selected game.
+    pub state: bool,
+}
+#[derive(Clone, Copy)]
+enum Action { Play, Resume, Star, Mods }
+
+enum View { List, Actions(usize), Settings(Settings), /** An empty page: the answer is awaited. */ Mods { page: Mods, at: usize }, /** `mods`: for them instead of the games. */ Folder { mods: bool, path: PathBuf, list: Vec<String>, at: usize } }
+/// `Play`: from its saved state or not.
+#[derive(PartialEq, Debug)]
+pub enum Order { Nothing, Play(Entry, bool), Ask(Entry, Ask), /** The settings changed. */ Keep, Rescan, Quit }
+
+const TABS: [(&str, u32); 7] = [("TOUS", PALE), (KINDS[0], REGION[0]), (KINDS[1], REGION[1]), (KINDS[2], REGION[2]), (KINDS[3], REGION[3]), ("FAVORIS", GOLD), ("RECENTS", 0xF07A3C)];
+const ROWS: usize = 20;
+const NAME: usize = 33;
+
+pub struct Launcher {
+    pub cfg: Config, pub games: Vec<Game>,
+    /// Usual folder of the mods.
+    pub mods: PathBuf,
+    /// Pages of mods behind the one shown.
+    under: Vec<(Mods, usize)>,
+    /// Pages already read on GameBanana, the one being fetched while the list stays open, and ticks since the choice moved.
+    seen: HashMap<u32, Mods>, peek: Option<u32>, rest: u32,
+    /// What the installed mod chosen says of itself.
+    own: Option<(PathBuf, mods::Card)>,
+    /// Games of the current tab that match the search.
+    shown: Vec<usize>, at: usize, tab: usize, search: String,
+    view: View, /** Page of the description of a mod. */ read: usize, pub status: String, pub tick: u32,
+    /// Ticks since the selection last moved.
+    pub still: u32,
+    /// Row of the bar, on its way to the selected one.
+    bar: f32,
+}
+
+fn folders(p: &Path) -> Vec<String> {
+    // Without a parent: the drives.
+    if p.as_os_str().is_empty() { return ('A'..='Z').map(|d| format!("{d}:\\")).filter(|d| Path::new(d).is_dir()).collect(); }
+    let mut l: Vec<String> = std::fs::read_dir(p).into_iter().flatten().flatten().filter(|e| e.path().is_dir()).map(|e| e.file_name().to_string_lossy().into()).collect();
+    l.sort_by_key(|n| n.to_lowercase());
+    l.insert(0, "..".into());
+    l.insert(0, tr("CHOISIR CE DOSSIER").into());
+    l
+}
+
+impl Launcher {
+    pub fn new(cfg: Config, games: Vec<Game>) -> Launcher {
+        let mut l = Launcher { cfg, games, mods: PathBuf::new(), under: vec![], seen: HashMap::new(), peek: None, rest: 0, own: None, shown: vec![], at: 0, tab: 0, search: String::new(), view: View::List, read: 0, status: String::new(), tick: 0, still: 0, bar: 0.0 };
+        l.filter();
+        if l.games.is_empty() { l.browse(false); }
+        l
+    }
+    pub fn mods_dir(&self) -> PathBuf { if self.cfg.mods.as_os_str().is_empty() { self.mods.clone() } else { self.cfg.mods.clone() } }
+    fn browse(&mut self, mods: bool) {
+        let path = if !mods && self.cfg.dir.is_dir() { self.cfg.dir.clone() } else { PathBuf::new() };
+        self.view = View::Folder { mods, list: folders(&path), path, at: 0 };
+    }
+    pub fn filter(&mut self) {
+        let words: Vec<String> = self.search.to_lowercase().split_whitespace().map(String::from).collect();
+        let keep = |g: &Game| {
+            let name = g.entry.name.to_lowercase();
+            words.iter().all(|w| name.contains(w)) && match self.tab { 0 => true, k @ 1..=4 => g.entry.kind as usize == k - 1, 5 => self.cfg.favorites.contains(&g.entry.id()), _ => self.cfg.recents.contains(&g.entry.id()) }
+        };
+        self.shown = (0..self.games.len()).filter(|&i| keep(&self.games[i])).collect();
+        if self.tab == 6 { let r = &self.cfg.recents; let g = &self.games; self.shown.sort_by_cached_key(|&i| { let id = g[i].entry.id(); r.iter().position(|n| *n == id) }); }
+        self.at = self.at.min(self.shown.len().saturating_sub(1));
+        self.still = 0;
+    }
+    pub fn selected(&self) -> Option<&Game> { self.shown.get(self.at).map(|&i| &self.games[i]) }
+    pub fn selected_mut(&mut self) -> Option<&mut Game> { self.shown.get(self.at).map(|&i| &mut self.games[i]) }
+    /// What can be done with a game.
+    fn actions(&self, g: &Game) -> Vec<(Action, &'static str)> {
+        let mut l = vec![(Action::Play, tr("JOUER"))];
+        if g.state { l.push((Action::Resume, tr("REPRENDRE L'ETAT SAUVE"))); }
+        l.push((Action::Star, if self.cfg.favorites.contains(&g.entry.id()) { tr("RETIRER DES FAVORIS") } else { tr("AJOUTER AUX FAVORIS") }));
+        l.push((Action::Mods, "MODS..."));
+        l
+    }
+    /// What GameBanana answered, unless the player went on to something else.
+    pub fn found(&mut self, r: Result<Mods, String>) {
+        if let Some(id) = self.peek.take() { if let Ok(p) = r { self.seen.insert(id, p); } return; }
+        let View::Mods { page, at } = &mut self.view else { return };
+        if !waits(page) { return; }
+        match r { Ok(p) => (*page, *at) = (p, 0), Err(why) => { self.status = why; self.back(); } }
+    }
+    /// To the page of mods before this one, or to the games.
+    fn back(&mut self) { self.view = self.under.pop().map_or(View::List, |(page, at)| View::Mods { page, at }); }
+    /// A page of mods over the one shown.
+    fn over(&mut self, page: Mods) { if let View::Mods { page: old, at } = std::mem::replace(&mut self.view, View::Mods { page, at: 0 }) { self.under.push((old, at)); } }
+    /// What a line of a page of mods does.
+    fn pick(&mut self, pick: Pick) -> Order {
+        match pick {
+            Pick::Back => self.back(),
+            Pick::Disk => self.over(mods::disk(&self.mods_dir())),
+            Pick::Folder => self.browse(true),
+            Pick::Erase(path, n) => {
+                let name = path.file_stem().unwrap_or_default().to_string_lossy().into_owned();
+                self.over(Mods { title: say!("EFFACER {} ?", name), list: vec![(tr("NON, LE GARDER").into(), Pick::Back), (say!("OUI, LIBERER {}", mods::size(n)), Pick::Remove(path))], card: None });
+            }
+            Pick::Remove(path) => {
+                self.status = match mods::remove(&self.mods_dir(), &path) { Ok(()) => tr("MOD EFFACE, SES SAUVEGARDES RESTENT").into(), Err(why) => why };
+                let dir = self.mods_dir();
+                for (page, at) in &mut self.under {
+                    if page.list.iter().any(|l| l.1 == Pick::Folder) { *page = mods::disk(&dir); }
+                    page.list.retain(|l| !matches!(&l.1, Pick::Play(p, _) if !p.exists()));
+                    *at = (*at).min(page.list.len().saturating_sub(1));
+                }
+                self.back();
+            }
+            Pick::Play(patch, _) => {
+                let Some(mut entry) = self.selected().map(|g| g.entry.clone()) else { return Order::Nothing };
+                (self.view, self.under) = (View::List, vec![]);
+                self.played(entry.id());
+                entry.patch = Some(patch);
+                return Order::Play(entry, false);
+            }
+            Pick::Ask(ask) => {
+                let Some(entry) = self.selected().map(|g| g.entry.clone()) else { return Order::Nothing };
+                self.status.clear();
+                (self.read, self.peek) = (0, None);
+                if let Some(p) = match &ask { Ask::Files(id, _) => self.seen.get(id).cloned(), _ => None } { self.over(p); return Order::Nothing; }
+                // Once installed, the mods of the game take the place of the site.
+                if matches!(ask, Ask::Install(..)) { (self.view, self.under) = (View::List, vec![]); }
+                self.over(Mods { title: "GAMEBANANA".into(), list: vec![], card: None });
+                return Order::Ask(entry, ask);
+            }
+        }
+        Order::Nothing
+    }
+    fn played(&mut self, id: String) {
+        self.cfg.recents.retain(|n| *n != id);
+        self.cfg.recents.insert(0, id);
+        self.cfg.recents.truncate(30);
+    }
+    /// The first row of the list on the screen.
+    fn top(&self) -> usize { self.at.saturating_sub(ROWS / 2).min(self.shown.len().saturating_sub(ROWS)) }
+
+    pub fn update(&mut self, i: &Input) -> Order {
+        self.tick = self.tick.wrapping_add(1);
+        self.still = self.still.saturating_add(1);
+        self.bar += ((self.at - self.top()) as f32 - self.bar) * 0.4;
+        match &mut self.view {
+            View::Settings(p) => {
+                // The launcher adds the folder below the shared settings.
+                if p.page == Page::Settings && i.menu { self.browse(false); return Order::Nothing; }
+                if p.update(i, &mut self.cfg) { self.view = View::List; return Order::Nothing; }
+                if p.page == Page::Disk { self.under.clear(); self.view = View::Mods { page: mods::disk(&self.mods_dir()), at: 0 }; }
+            }
+            View::Folder { mods, path, list, at } => {
+                let n = list.len();
+                if i.back { if *mods { self.view = View::Mods { page: mods::disk(&self.mods_dir()), at: 0 }; return Order::Nothing; } self.view = View::List; if self.games.is_empty() { return Order::Quit; } return Order::Nothing; }
+                if i.page_down { *at = (*at + 10).min(n.saturating_sub(1)); } else if i.page_up { *at = at.saturating_sub(10); } else { *at = step(*at, n, i); }
+                if i.ok && n > 0 {
+                    let drives = path.as_os_str().is_empty();
+                    match (*at, drives) {
+                        (0, false) if *mods => {
+                            // A folder of its own: the player's files are not mixed with the mods.
+                            let to = if path.file_name().is_some_and(|n| n == "mk-1601native-mods") { path.clone() } else { path.join("mk-1601native-mods") };
+                            match mods::relocate(&self.mods_dir(), &to) { Ok(()) => { self.status = tr("MODS DEPLACES").into(); self.cfg.mods = to; } Err(why) => self.status = why }
+                            self.view = View::Mods { page: mods::disk(&self.mods_dir()), at: 0 };
+                            return Order::Keep;
+                        }
+                        (0, false) => { self.cfg.dir = path.clone(); self.view = View::List; return Order::Rescan; }
+                        (1, false) => *path = path.parent().map(PathBuf::from).unwrap_or_default(),
+                        _ => *path = path.join(&list[*at]),
+                    }
+                    *list = folders(path);
+                    *at = 0;
+                }
+            }
+            View::Mods { page, at } => {
+                let (n, old) = (page.list.len(), *at);
+                if i.back { self.back(); return Order::Nothing; }
+                if i.ok && n > 0 { let pick = page.list[*at].1.clone(); return self.pick(pick); }
+                // Suppr, or Tab, erases the mod chosen; a patch beside the game is not ours.
+                if i.key == Some(0x2E) || i.menu {
+                    if let Some((_, Pick::Play(p, n) | Pick::Erase(p, n))) = page.list.get(*at).cloned() { if mods::holds(&self.mods_dir(), &p) { return self.pick(Pick::Erase(p, n)); } }
+                    return Order::Nothing;
+                }
+                // A long description turns its pages.
+                if page.card.is_some() && (i.page_down || i.page_up) { self.read = if i.page_down { self.read + 1 } else { self.read.saturating_sub(1) }; return Order::Nothing; }
+                if i.page_down { *at = (*at + 10).min(n.saturating_sub(1)); } else if i.page_up { *at = at.saturating_sub(10); } else { *at = step(*at, n, i); }
+                // Half a second on a mod brings its page, without leaving the list.
+                self.rest = if *at == old { self.rest.saturating_add(1) } else { 0 };
+                match page.list.get(*at).map(|l| l.1.clone()) {
+                    Some(Pick::Play(p, _) | Pick::Erase(p, _)) if self.own.as_ref().is_none_or(|o| o.0 != p) => self.own = Some((p.clone(), mods::card(&p).unwrap_or(mods::Card { text: tr("Ce mod n'a ni image ni description : il ne vient pas du lanceur.").into(), ..Default::default() }))),
+                    Some(Pick::Ask(Ask::Files(id, title))) if self.rest == 30 && self.peek.is_none() && !self.seen.contains_key(&id) => {
+                        let Some(entry) = self.selected().map(|g| g.entry.clone()) else { return Order::Nothing };
+                        self.peek = Some(id);
+                        return Order::Ask(entry, Ask::Files(id, title));
+                    }
+                    _ => {}
+                }
+            }
+            View::Actions(k) => {
+                let k = *k;
+                let Some(g) = self.selected() else { self.view = View::List; return Order::Nothing };
+                let list = self.actions(g);
+                let (id, entry) = (g.entry.id(), g.entry.clone());
+                self.view = if i.back || i.ok { View::List } else { View::Actions(step(k, list.len(), i)) };
+                if i.ok {
+                    let action = list[k.min(list.len() - 1)].0;
+                    match action {
+                        Action::Play | Action::Resume => {
+                            self.played(id);
+                            return Order::Play(entry, matches!(action, Action::Resume));
+                        }
+                        Action::Mods => { self.under.clear(); self.view = View::Mods { page: mods::local(&entry, &self.mods_dir()), at: 0 }; }
+                        Action::Star => {
+                            if self.cfg.favorites.contains(&id) { self.cfg.favorites.retain(|n| *n != id); } else { self.cfg.favorites.push(id); }
+                            self.filter();
+                        }
+                    }
+                }
+            }
+            View::List => {
+                let (at, tab) = (self.at, self.tab);
+                let last = self.shown.len().saturating_sub(1);
+                if i.menu { self.view = View::Settings(Settings { home: true, ..Settings::new() }); return Order::Nothing; }
+                if i.back { if self.search.is_empty() { return Order::Quit; } self.search.clear(); self.filter(); }
+                if i.erase { self.search.pop(); self.filter(); }
+                if !i.text.is_empty() { self.search += &i.text; self.at = 0; self.filter(); }
+                if i.right { self.tab = (self.tab + 1) % TABS.len(); } else if i.left { self.tab = (self.tab + TABS.len() - 1) % TABS.len(); }
+                if self.tab != tab { self.at = 0; self.filter(); return Order::Nothing; }
+                if i.page_down { self.at = (self.at + ROWS).min(last); } else if i.page_up { self.at = self.at.saturating_sub(ROWS); } else { self.at = step(self.at, last + 1, i); }
+                if self.at != at { self.still = 0; }
+                if i.ok && !self.shown.is_empty() { self.status.clear(); self.view = View::Actions(0); }
+            }
+        }
+        Order::Nothing
+    }
+
+    /// `preview`: the selected game being played, or why it cannot be.
+    pub fn draw(&self, s: &mut Screen, preview: Result<&Source, &str>) {
+        let w = W as i32;
+        let kind = self.selected().map_or(0, |g| g.entry.kind);
+        let color = REGION[kind as usize];
+        rect(s, 0, 0, w, H as i32, NIGHT);
+        rect(s, 0, 0, w, 30, BLACK);
+        rect(s, 0, 30, w, 2, color);
+        for (k, c) in "MK-1601NATIVE".chars().enumerate() { glyph(s, 12 + k as i32 * 17, 8, c as u8, if k < 7 { color } else { WHITE }, 2); }
+        let count = say!("{} JEUX", self.shown.len());
+        text(s, w - 12 - count.len() as i32 * 8, 12, &count, GREY);
+        let mut x = 8;
+        for (k, &(t, c)) in TABS.iter().enumerate() {
+            let t = tr(t);
+            let width = t.len() as i32 * 8 + 10;
+            if k == self.tab { round(s, x, 37, width, 14, 4, c); }
+            text(s, x + 5, 40, t, if k == self.tab { BLACK } else { GREY });
+            x += width + 3;
+        }
+        panel(s, 6, 56, 298, 270, EDGE);
+        let top = self.top();
+        if !self.shown.is_empty() { round(s, 10, 60 + (self.bar * 13.0).round() as i32, 290, 13, 3, blend(PANEL, color, 110)); }
+        for (row, &g) in self.shown.iter().skip(top).take(ROWS).enumerate() {
+            let (g, y, on) = (&self.games[g], 63 + row as i32 * 13, top + row == self.at);
+            rect(s, 14, y, 3, 7, REGION[g.entry.kind as usize]);
+            text(s, 22, y, &fitted(&g.entry.name, NAME, on.then_some(self.still)), if on { WHITE } else { PALE });
+            if self.cfg.favorites.contains(&g.entry.id()) { glyph(s, 290, y, STAR, GOLD, 1); }
+        }
+        if self.shown.is_empty() { middle(s, 155, 180, tr("AUCUN JEU ICI"), GREY); }
+        let (px, py, pw, ph) = television(s, preview.is_ok());
+        match preview {
+            Ok(p) => picture(s, p, (px, py, pw, ph), false),
+            Err(why) => for (k, l) in why.lines().enumerate() { middle(s, (px + pw / 2) as i32, (py + ph / 2) as i32 - 4 + k as i32 * 12, l, GREY); },
+        }
+        if let Some(g) = self.selected() {
+            let label = tr(KINDS[kind as usize]);
+            text(s, 312, 324, &fitted(&g.entry.name, 32.min(38 - label.len()), Some(self.still)), WHITE);
+            round(s, 632 - label.len() as i32 * 8 - 8, 321, label.len() as i32 * 8 + 8, 14, 4, color);
+            text(s, 628 - label.len() as i32 * 8, 324, label, BLACK);
+        }
+        rect(s, 0, 338, w, 22, BLACK);
+        let help = match &self.view { View::Settings(Settings { page: Page::Settings, .. }) => tr("TAB:CHANGER DE DOSSIER  ECHAP:RETOUR"), View::Mods { page, .. } if page.card.is_some() => tr("ENTREE:INSTALLER  PAGE SUIV:LIRE  ECHAP:RETOUR"), View::Mods { .. } => tr("ENTREE:CHOISIR  SUPPR:EFFACER  ECHAP:RETOUR"),
+            _ => tr("ENTREE:JOUER  TAB:REGLAGES  LETTRES:CHERCHER") };
+        text(s, 12, 346, &if self.status.is_empty() { help.into() } else { fitted(&self.status, 48, Some(self.tick)) }, if self.status.is_empty() { GREY } else { GOLD });
+        let find = format!("{}{}", fitted(&self.search, 18, None), if self.tick / 20 % 2 == 0 { "_" } else { " " });
+        if !self.search.is_empty() { text(s, w - 12 - (find.chars().count() as i32 + 10) * 8, 346, &say!("CHERCHER: {}", find), WHITE); }
+        match &self.view {
+            View::List => {}
+            View::Settings(p) => p.draw(s, &self.cfg, self.tick),
+            View::Actions(k) => {
+                let Some(g) = self.selected() else { return };
+                let lines: Vec<_> = self.actions(g).iter().map(|l| (l.1.to_string(), String::new())).collect();
+                menu(s, &g.entry.name, &lines, *k, self.tick);
+            }
+            View::Mods { page, at } if page.card.is_some() => self.card(s, page, *at),
+            View::Mods { page, at } if page.list.is_empty() => menu(s, &page.title, &[(tr("UN INSTANT...").into(), String::new())], *at, self.tick),
+            View::Mods { page, at } if page.list.iter().any(|l| matches!(l.1, Pick::Play(..) | Pick::Erase(..) | Pick::Ask(Ask::Files(..)))) => self.shelf(s, page, *at),
+            View::Mods { page, at } => {
+                let from = at.saturating_sub(6).min(page.list.len().saturating_sub(14));
+                let lines: Vec<_> = page.list.iter().enumerate().skip(from).take(14).map(|(k, l)| {
+                    let n = match l.1 { Pick::Play(_, n) | Pick::Erase(_, n) => mods::size(n), _ => String::new() };
+                    (fitted(&l.0, 36 - n.len(), (k == *at).then_some(self.tick)), n)
+                }).collect();
+                menu(s, &page.title, &lines, at - from, self.tick);
+            }
+            View::Folder { mods, path, list, at } => {
+                let from = at.saturating_sub(6).min(list.len().saturating_sub(14));
+                let lines: Vec<_> = list.iter().skip(from).take(14).map(|l| (fitted(l, 36, None), String::new())).collect();
+                let title = if path.as_os_str().is_empty() { if *mods { tr("SUR QUEL DISQUE ?") } else { tr("OU SONT VOS JEUX ?") }.into() } else { path.to_string_lossy() };
+                menu(s, &title, &lines, at - from, self.tick);
+            }
+        }
+    }
+}
+
+/// The picture of a mod in its frame, or why there is none.
+fn portrait(s: &mut Screen, x: i32, y: i32, image: Option<&(usize, Vec<u32>)>, none: &str) {
+    rect(s, x, y, 268, 178, BLACK);
+    let Some((w, dots)) = image else { return middle(s, x + 134, y + 85, none, GREY) };
+    let (iw, ih) = (*w as i32, (dots.len() / w) as i32);
+    let (pw, ph) = if iw * 178 > ih * 268 { (268, (ih * 268 / iw).max(1)) } else { ((iw * 178 / ih).max(1), 178) };
+    paste(s, W, [x + (268 - pw) / 2, y + (178 - ph) / 2, pw, ph], dots, *w);
+}
+impl Launcher {
+    /// Mods on the left; what the chosen one is on the right.
+    fn shelf(&self, s: &mut Screen, page: &Mods, at: usize) {
+        panel(s, 14, 34, 612, 300, GREY);
+        middle(s, 320, 44, &fitted(&page.title, 72, Some(self.tick)), GOLD);
+        const ROWS: usize = 16;
+        let from = at.saturating_sub(ROWS / 2).min(page.list.len().saturating_sub(ROWS));
+        for (k, l) in page.list.iter().enumerate().skip(from).take(ROWS) {
+            let (y, on) = (66 + (k - from) as i32 * 16, k == at);
+            let n = match l.1 { Pick::Play(_, n) | Pick::Erase(_, n) => mods::size(n), _ => String::new() };
+            let c = if on { WHITE } else { PALE };
+            if on { rect(s, 20, y - 4, 314, 16, EDGE); glyph(s, 24, y, ARROW, GOLD, 1); }
+            text(s, 36, y, &fitted(&l.0, 36 - n.len(), on.then_some(self.rest)), c);
+            text(s, 330 - n.len() as i32 * 8, y, &n, c);
+        }
+        let c = match page.list.get(at).map(|l| &l.1) {
+            Some(Pick::Play(p, _) | Pick::Erase(p, _)) => self.own.as_ref().filter(|o| o.0 == *p).map(|o| &o.1),
+            Some(Pick::Ask(Ask::Files(id, _))) => match self.seen.get(id) { Some(p) => p.card.as_ref(), None => { portrait(s, 342, 62, None, tr("UN INSTANT...")); return; } },
+            _ => return,
+        };
+        let Some(c) = c else { return };
+        portrait(s, 342, 62, c.image.as_ref(), tr("PAS D'IMAGE"));
+        text(s, 342, 246, &fitted(&c.by, 33, Some(self.rest)), GREY);
+        let words = mods::wrap(&c.text, 33);
+        for (k, l) in words.iter().take(6).enumerate() { text(s, 342, 260 + k as i32 * 11, &if k == 5 && words.len() > 6 { format!("{}...", l.chars().take(30).collect::<String>()) } else { l.clone() }, PALE); }
+    }
+    /// The page of a mod: its picture, what it says, and what can be downloaded.
+    fn card(&self, s: &mut Screen, page: &Mods, at: usize) {
+        let Some(c) = &page.card else { return };
+        panel(s, 14, 34, 612, 300, GREY);
+        middle(s, 320, 44, &fitted(&page.title, 72, Some(self.tick)), GOLD);
+        middle(s, 320, 58, &fitted(&c.by, 72, None), GREY);
+        portrait(s, 26, 74, c.image.as_ref(), tr("PAS D'IMAGE"));
+        const ROWS: usize = 16;
+        let words = mods::wrap(&c.text, 39);
+        let pages = words.len().div_ceil(ROWS).max(1);
+        // Past the end, it starts again.
+        let read = self.read % pages;
+        for (k, l) in words.iter().skip(read * ROWS).take(ROWS).enumerate() { text(s, 304, 74 + k as i32 * 11, l, PALE); }
+        if pages > 1 { middle(s, 460, 253, &say!("PAGE {}/{}", read + 1, pages), GREY); }
+        if page.list.is_empty() { middle(s, 320, 290, tr("RIEN A INSTALLER ICI (RAR, 7Z, OU NON VERIFIE PAR L'ANTIVIRUS)"), PALE); }
+        let from = at.saturating_sub(2).min(page.list.len().saturating_sub(4));
+        for (k, l) in page.list.iter().enumerate().skip(from).take(4) {
+            let (y, on) = (268 + (k - from) as i32 * 16, k == at);
+            if on { rect(s, 22, y - 4, 596, 16, EDGE); glyph(s, 28, y, ARROW, GOLD, 1); }
+            text(s, 42, y, &fitted(&say!("INSTALLER {}", l.0), 70, on.then_some(self.tick)), if on { WHITE } else { PALE });
+        }
+    }
+}
+/// The answer of the site is awaited.
+fn waits(page: &Mods) -> bool { page.list.is_empty() && page.card.is_none() }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn press(l: &mut Launcher, f: impl Fn(&mut Input)) -> Order { let mut i = Input::default(); f(&mut i); l.update(&i) }
+    fn entry(n: &str, kind: u8) -> Entry { Entry { name: n.into(), kind, place: crate::zip::Place::File(n.into()), patch: None } }
+    fn launcher() -> Launcher {
+        let g = |n: &str, k: u8| Game { entry: entry(n, k), state: false };
+        Launcher::new(Config::default(), vec![g("Kirby", 0), g("Metroid Fusion", 2), g("Metroid II", 0), g("Zelda", 1)])
+    }
+    fn book() -> Book {
+        let t = |n: u32, got| crate::ra::Trophy { id: n, title: format!("Succès {n}"), text: "Une description plutôt longue, qui dépasse la largeur prévue".into(), points: 5, badge: "1".into(), got, trigger: None };
+        Book { game: 1, list: (0..30).map(|n| t(n, n % 3 == 0)).collect() }
+    }
+
+    #[test]
+    fn search_then_play() {
+        let mut l = launcher();
+        press(&mut l, |i| i.text = "oid met".into());
+        assert_eq!(l.shown, [1, 2]);
+        press(&mut l, |i| i.down = true);
+        press(&mut l, |i| i.ok = true);
+        assert_eq!(press(&mut l, |i| i.ok = true), Order::Play(entry("Metroid II", 0), false));
+        assert_eq!(l.cfg.recents, ["Metroid II"]);
+        // A saved state adds a line below.
+        l.selected_mut().unwrap().state = true;
+        press(&mut l, |i| i.ok = true); press(&mut l, |i| i.down = true);
+        assert_eq!(press(&mut l, |i| i.ok = true), Order::Play(entry("Metroid II", 0), true));
+        // Escape clears the search before leaving.
+        assert_eq!(press(&mut l, |i| i.back = true), Order::Nothing);
+        assert_eq!((l.shown.len(), press(&mut l, |i| i.back = true)), (4, Order::Quit));
+    }
+
+    #[test]
+    fn tabs_and_favorites() {
+        let mut l = launcher();
+        press(&mut l, |i| i.ok = true); press(&mut l, |i| i.down = true); press(&mut l, |i| i.ok = true);
+        assert_eq!(l.cfg.favorites, ["Kirby"]);
+        for shown in [&[0, 2][..], &[3], &[1], &[], &[0], &[]] { press(&mut l, |i| i.right = true); assert_eq!(l.shown, shown); }
+    }
+
+    #[test]
+    fn a_mod_is_found_then_played() {
+        let mut l = launcher();
+        let open = |l: &mut Launcher| { press(l, |i| i.ok = true); press(l, |i| i.up = true); press(l, |i| i.ok = true); };
+        open(&mut l);
+        assert_eq!(press(&mut l, |i| i.ok = true), Order::Ask(entry("Kirby", 0), Ask::Mods));
+        // Nothing to choose until the answer comes.
+        assert_eq!(press(&mut l, |i| i.ok = true), Order::Nothing);
+        // The page of a mod, then back to the ones of the game.
+        let play = |n: &str| Pick::Play(n.into(), 5);
+        l.found(Ok(Mods { title: "t".into(), list: vec![("a".into(), play("Autre.ips")), ("b".into(), play("Kirby - Bleu.ips")), ("c".into(), Pick::Ask(Ask::Files(1, "c".into())))], card: None }));
+        press(&mut l, |i| i.up = true);
+        assert_eq!(press(&mut l, |i| i.ok = true), Order::Ask(entry("Kirby", 0), Ask::Files(1, "c".into())));
+        l.found(Ok(Mods { title: "c".into(), list: vec![], card: Some(mods::Card { by: "PAR Moi".into(), text: "mot ".repeat(300), image: Some((2, vec![0xABCDEF; 6])) }) }));
+        let mut s = Box::new([0; W * H]);
+        for _ in 0..9 { press(&mut l, |i| i.page_down = true); l.draw(&mut s, Err("")); }
+        assert!(s.contains(&0xABCDEF));
+        press(&mut l, |i| i.back = true);
+        // A patch beside the game is not ours to erase.
+        press(&mut l, |i| i.down = true); press(&mut l, |i| i.key = Some(0x2E));
+        press(&mut l, |i| i.down = true);
+        let Order::Play(e, false) = press(&mut l, |i| i.ok = true) else { panic!() };
+        assert_eq!((e.id().as_str(), &l.cfg.recents[..]), ("Kirby + Kirby - Bleu", &["Kirby".to_string()][..]));
+        // An answer that comes too late, then a refusal.
+        l.found(Err("tard".into()));
+        assert!(l.status.is_empty());
+        open(&mut l); press(&mut l, |i| i.ok = true); l.found(Err("non".into()));
+        assert_eq!(l.status, "non");
+        assert_eq!(press(&mut l, |i| i.back = true), Order::Nothing); // to the page of mods, still open
+        assert_eq!(press(&mut l, |i| i.back = true), Order::Quit);
+    }
+
+    #[test]
+    fn settings_survive_a_restart() {
+        let mut c = Config { dir: "C:\\Jeux = MD".into(), ..Config::default() };
+        let mut p = Pause::new(false, Default::default(), 0);
+        let b = Book::default();
+        let mut press = |c: &mut Config, f: fn(&mut Input)| { let mut i = Input::default(); f(&mut i); p.update(&i, c, &b) };
+        for _ in 0..3 { press(&mut c, |i| i.up = true); } press(&mut c, |i| i.ok = true); // settings
+        press(&mut c, |i| i.ok = true); // full screen
+        press(&mut c, |i| i.down = true); press(&mut c, |i| i.left = true); // volume
+        for _ in 0..4 { press(&mut c, |i| i.up = true); } press(&mut c, |i| i.ok = true); // keys
+        press(&mut c, |i| i.ok = true); press(&mut c, |i| i.key = Some(0x51)); // A = Q
+        press(&mut c, |i| i.back = true);
+        assert!(c.full && c.volume == 9 && c.keys[0] == 0x51 && c.keys[1..] == [0; 11]);
+        // Connecting: the password goes to the server only.
+        press(&mut c, |i| i.down = true); press(&mut c, |i| i.ok = true);
+        press(&mut c, |i| i.text = "Moi".into()); press(&mut c, |i| i.ok = true); press(&mut c, |i| i.text = "secret".into()); press(&mut c, |i| i.ok = true); press(&mut c, |i| i.ok = true);
+        assert!(c.ask == Some(("Moi".into(), "secret".into())) && !c.write().contains("secret"));
+        press(&mut c, |i| i.back = true); press(&mut c, |i| i.back = true);
+        assert_eq!(press(&mut c, |i| i.back = true), Choice::Resume);
+        (c.ask, c.said) = (None, String::new());
+        (c.user, c.token) = ("Moi".into(), "abc".into());
+        c.waiting.push(Waiting { user: "Moi".into(), id: 5, hash: "ff".into(), when: 9 });
+        assert!(Config::read(&c.write()) == c);
+    }
+
+    #[test]
+    fn a_state_goes_to_its_place() {
+        let slot = || Some(Slot { shot: vec![0x123456; 160 * 144], wide: 160, age: 90 });
+        let mut c = Config::default();
+        let mut p = Pause::new(false, [slot(), None, slot(), None, None, None], 0);
+        let mut s = Box::new([0; W * H]);
+        let b = book();
+        let mut press = |f: fn(&mut Input)| { let mut i = Input::default(); f(&mut i); let r = p.update(&i, &mut c, &b); p.draw(&mut s, &c, "JEU", (160, 144), (&b, &Badges::new()), 0); r };
+        press(|i| i.down = true); press(|i| i.down = true); press(|i| i.ok = true);
+        for _ in 0..40 { press(|_| {}); }
+        // Nothing to load in the second place.
+        press(|i| i.right = true);
+        assert_eq!(press(|i| i.ok = true), Choice::Stay);
+        press(|i| i.right = true);
+        assert_eq!(press(|i| i.ok = true), Choice::Load(2));
+        for _ in 0..40 { press(|_| {}); }
+        press(|i| i.back = true); press(|i| i.up = true); press(|i| i.ok = true);
+        press(|i| i.right = true);
+        assert_eq!(press(|i| i.ok = true), Choice::Save(1));
+        press(|i| i.back = true); press(|i| i.down = true); press(|i| i.down = true); press(|i| i.ok = true);
+        for _ in 0..40 { press(|i| i.down = true); }
+        assert_eq!(p.badge(&b), Some("1"));
+        assert!(s.contains(&GOLD));
+    }
+
+    #[test]
+    fn effects_end_on_the_game() {
+        // Small, usual and large windows, then one resized in the middle.
+        for (w, h) in [(1, 1), (160, 144), (1080, 720), (2160, 1440)] {
+            let (old, new) = (vec![0x202020; w * h], (0..(w * h) as u32).collect::<Vec<_>>());
+            let mut e = Effect::loaded(1, (old.clone(), w), (new.clone(), w));
+            let mut last = vec![];
+            while e.holds() { last = old.clone(); assert!(e.draw(&mut last, w)); }
+            // Nearly full when the game goes on, and no trace once it is over.
+            assert!(last.iter().zip(&new).filter(|(a, b)| a == b).count() * 10 >= w * h * 8 || w < 200, "{w}");
+            let mut n = 0;
+            while e.draw(&mut vec![0; 64 * 48], 64) { n += 1; assert!(n < 200); }
+            let mut e = Effect::saved(0, (new, w));
+            assert!(!e.holds());
+            while e.draw(&mut last, w) {}
+            let mut t = Toast::new("Bravo".into(), "Un succès".into(), String::new());
+            let mut n = 0;
+            while t.draw(&mut old.clone(), w, &Badges::new()) { n += 1; assert!(n < 400); }
+        }
+        let c = chime(true, 48000);
+        assert!(c.len() == 9600 && c.iter().any(|s| s[0] > 2000) && c[9599][0].abs() < 700);
+    }
+
+    #[test]
+    fn every_screen_can_be_drawn() {
+        let mut s = Box::new([0; W * H]);
+        let mut l = launcher();
+        l.games[0].entry.name = "Une très longue ligne ~ qui dépasse largement la place prévue [!] 日本".into();
+        for k in 0..600 {
+            let i = Input { ok: k % 7 == 0, down: k % 3 == 0, menu: k % 41 == 0, back: k % 23 == 0, right: k % 11 == 0, ..Default::default() };
+            l.update(&i);
+            l.draw(&mut s, Err("PAS\nD'APERCU"));
+        }
+        assert!(s.contains(&WHITE) && s.contains(&PANEL));
+    }
+}
