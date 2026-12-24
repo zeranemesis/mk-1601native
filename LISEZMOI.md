@@ -143,6 +143,7 @@ Pour comparer avec un autre programme, `--bench` lit ces variables : `PLAY` (tou
 `CRASH` (plante exprès à cette image, pour essayer le rapport).
 
 Les essais tournent aussi sur GitHub, sous Windows, à chaque envoi.
+Logiciel libre, sous licence GPL-3.0 ou ultérieure : voir `LICENSE`. Code source : https://github.com/zeranemesis/mk-1601native
 Les travaux d'autres personnes sur lesquels le programme s'appuie sont dans `LICENCES.txt`.
 
 Non géré : Mega-CD et 32X (deux autres consoles : leurs disques, leurs jeux et leurs BIOS ne démarrent pas).
