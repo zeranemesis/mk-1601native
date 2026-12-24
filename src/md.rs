@@ -37,7 +37,7 @@ pub struct Md {
     pub map: m68k::Map, pub zmap: z80::Map,
     pub rom: Vec<u8>, pub cart: Cart, /** Bit 7: not Japan, bit 6: Europe. */ region: u8,
     jit: Jit, pub zjit: Jit, bus: m68k::Bus, zbus: z80::Bus,
-    pub pcm: Vec<[i16; 2]>, level: Level, /** Sound as the console filters it. */ pub soft: bool, pub plain: bool,
+    pub pcm: Vec<[i16; 2]>, level: Level, /** Sound as the console filters it, as rough as the first model, and tenths of the voices, of the simple chip, of the samples. */ pub soft: bool, pub plain: bool, pub loud: [i32; 3],
     pub screen: Screen, /** Four pads. */ pub keys: [u16; 4], /** With six buttons. */ pub six: bool,
     /// What is plugged besides them, where, and the pointer of the PC. The game knows the adapter for four pads; has two plugs of its own.
     pub plug: Plug, pub at: usize, pub pointer: Pointer, pub taps: bool, pub in_cart: bool, pub sight: (u32, i32, bool),
@@ -108,6 +108,7 @@ impl Console {
             (&raw mut (*p).pcm).write(Vec::with_capacity(sound::ROOM));
             (&raw mut (*p).level).write(Level::default());
             (&raw mut (*p).soft).write(true);
+            (&raw mut (*p).loud).write([10; 3]);
             (&raw mut (*p).screen).write(Screen::new());
             (&raw mut (*p).six).write(true);
             (&raw mut (*p).plug).write(Plug::Pads);
@@ -378,7 +379,7 @@ impl Md {
     pub fn sound(&mut self) {
         let now = self.now();
         let (pcm, level, soft) = (&mut self.pcm, &mut self.level, self.soft);
-        sound::run(&mut self.ym, &mut self.psg, now, self.plain, |s| { let s = level.take(s, soft); if pcm.len() < sound::ROOM { pcm.push(s); } });
+        sound::run(&mut self.ym, &mut self.psg, now, self.plain, self.loud, |s| { let s = level.take(s, soft); if pcm.len() < sound::ROOM { pcm.push(s); } });
     }
     pub fn reset_line(&mut self) { self.zsync(); self.sound(); let now = self.cpu.cyc / sound::SAMPLE * sound::SAMPLE; self.ym.reset(now); }
 

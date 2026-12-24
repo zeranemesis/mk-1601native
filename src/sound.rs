@@ -198,8 +198,8 @@ impl Ym {
             o.step = if o.mul == 0 { base >> 1 } else { base * o.mul as u32 } & 0xF_FFFF;
         }
     }
-    /// One sample, both sides. `plain`: with the coarse steps of the original converter.
-    fn sample(&mut self, t: &Tables, plain: bool) -> [i32; 2] {
+    /// One sample, both sides. `plain`: with the coarse steps of the original converter; `loud`: tenths of the voices, of the simple chip, of the samples.
+    fn sample(&mut self, t: &Tables, plain: bool, loud: [i32; 3]) -> [i32; 2] {
         if self.lfo_on != 0 {
             self.lfo_wait += 1;
             if self.lfo_wait >= LFO[self.lfo_rate as usize & 7] {
@@ -242,6 +242,8 @@ impl Ym {
             let mut out = if n == 5 && self.dac_on != 0 { (self.dac as i32 - 128) << 6 } else { out.clamp(-8192, 8191) };
             // Nine bits, and a gap around zero.
             if plain { out = (out >> 5 << 5) + if out < 0 { -96 } else { 128 }; }
+            let tenths = loud[if n == 5 && self.dac_on != 0 { 2 } else { 0 }];
+            if tenths != 10 { out = out * tenths / 10; }
             for k in 0..2 { if v.pan >> (1 - k) & 1 != 0 { mix[k] += out; } else if plain { mix[k] += if out < 0 { -128 } else { 128 }; } }
         }
         if self.control & 1 != 0 {
@@ -300,13 +302,13 @@ impl Psg {
     }
 }
 
-/// Gives the samples that are complete by now. `plain`: as rough as the first console.
-pub fn run(y: &mut Ym, p: &mut Psg, now: u64, plain: bool, mut to: impl FnMut([i32; 2])) {
+/// Gives the samples that are complete by now. `plain`: as rough as the first console; `loud`: as for `sample`.
+pub fn run(y: &mut Ym, p: &mut Psg, now: u64, plain: bool, loud: [i32; 3], mut to: impl FnMut([i32; 2])) {
     let t = &*TABLES;
     while y.at + SAMPLE <= now {
         y.at += SAMPLE;
-        let s = p.sample();
-        to(y.sample(t, plain).map(|v| v + s));
+        let s = p.sample() * loud[1] / 10;
+        to(y.sample(t, plain, loud).map(|v| v + s));
     }
 }
 
@@ -317,7 +319,6 @@ impl Level {
     pub fn take(&mut self, s: [i32; 2], soft: bool) -> [i16; 2] {
         std::array::from_fn(|k| {
             let v = s[k] as f32 * 0.55;
-            // shortcut: first order only, as on the first model; a choice of models if someone asks.
             self.low[k] += (v - self.low[k]) * if soft { 0.33 } else { 1.0 };
             self.still[k] += (self.low[k] - self.still[k]) * 0.0006;
             (self.low[k] - self.still[k]).clamp(-32768.0, 32767.0) as i16
@@ -339,14 +340,14 @@ mod tests {
         for r in [0x40, 0x44, 0x48] { set(&mut y, r, 127); }
         for (r, v) in [(0x3C, 1), (0x4C, 0), (0x5C, 31), (0x8C, 15), (0xB0, 7), (0xB4, 0xC0), (0xA4, 4 << 3 | (1083u32 >> 8) as u8), (0xA0, (1083u32 & 255) as u8), (0x28, 0xF0)] { set(&mut y, r, v); }
         let mut out = vec![];
-        run(&mut y, &mut p, SAMPLE * 53267, false, |s| out.push(s[0]));
+        run(&mut y, &mut p, SAMPLE * 53267, false, [10; 3], |s| out.push(s[0]));
         assert_eq!(out.len(), 53267);
         assert!((438..=442).contains(&count(&out)), "{}", count(&out));
         assert!((8000..=8192).contains(out.iter().max().unwrap()));
         // Released: silence.
         set(&mut y, 0x28, 0);
         out.clear();
-        run(&mut y, &mut p, SAMPLE * 2 * 53267, false, |s| out.push(s[0]));
+        run(&mut y, &mut p, SAMPLE * 2 * 53267, false, [10; 3], |s| out.push(s[0]));
         assert!(out[50000..].iter().all(|&s| s == 0));
     }
     #[test]
@@ -357,9 +358,9 @@ mod tests {
         for v in [0x80 | 14, 15, 0x90] { p.write(v); }
         let mut out = vec![];
         for (r, v) in [(0x24, 255), (0x25, 0), (0x27, 5)] { y.select(0, r); y.write(0, v); }
-        run(&mut y, &mut p, SAMPLE * 3, false, |s| out.push(s[0]));
+        run(&mut y, &mut p, SAMPLE * 3, false, [10; 3], |s| out.push(s[0]));
         assert_eq!(y.status(u64::MAX), 0);
-        run(&mut y, &mut p, SAMPLE * 53267, false, |s| out.push(s[0] - 2100));
+        run(&mut y, &mut p, SAMPLE * 53267, false, [10; 3], |s| out.push(s[0] - 2100));
         assert_eq!(y.status(u64::MAX), 1);
         assert!((438..=442).contains(&count(&out)), "{}", count(&out));
     }

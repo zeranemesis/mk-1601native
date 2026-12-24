@@ -49,6 +49,48 @@ pub fn read(d: &[u8]) -> Option<(usize, usize, Vec<u32>)> {
     Some((w, h, out))
 }
 
+/// A picture `wide` dots across, as a file. Only what repeats the row above or the dot before is made shorter: pictures of games are full of it.
+pub fn write(dots: &[u32], wide: usize) -> Vec<u8> {
+    let (stride, high) = (wide * 3 + 1, dots.len() / wide.max(1));
+    let raw: Vec<u8> = dots.chunks_exact(wide).flat_map(|r| std::iter::once(0).chain(r.iter().flat_map(|d| [(d >> 16) as u8, (d >> 8) as u8, *d as u8]))).collect();
+    // One block with the codes that everyone knows.
+    let (mut out, mut hold, mut n) = (vec![0x78, 1], 0u64, 0);
+    let mut put = |out: &mut Vec<u8>, v: u32, bits: u32| { hold |= (v as u64) << n; n += bits; while n >= 8 { out.push(hold as u8); hold >>= 8; n -= 8; } };
+    // Codes go with their first bit first.
+    let turned = |v: u32, bits: u32| v.reverse_bits() >> (32 - bits);
+    let symbol = |s: u32| match s { 0..=143 => (turned(0x30 + s, 8), 8), 144..=255 => (turned(0x190 + s - 144, 9), 9), 256..=279 => (turned(s - 256, 7), 7), _ => (turned(0xC0 + s - 280, 8), 8) };
+    put(&mut out, 3, 3);
+    let mut at = 0;
+    while at < raw.len() {
+        let like = |far: usize| if far > at || far > 32768 { 0 } else { raw[at..].iter().zip(&raw[at - far..]).take(258).take_while(|(a, b)| a == b).count() };
+        let (len, far) = [3, stride].map(|f| (like(f), f)).into_iter().max().unwrap();
+        if len < 8 { let (v, b) = symbol(raw[at] as u32); put(&mut out, v, b); at += 1; continue; }
+        // Lengths from 3, distances from 1: a code for each range, then where in it.
+        let (l, d) = (len as u32 - 3, far as u32 - 1);
+        let (code, more, bits) = if len == 258 { (285, 0, 0) } else if l < 8 { (257 + l, 0, 0) } else { let e = 31 - l.leading_zeros() - 2; (257 + 4 * e + (l >> e), l & (1 << e) - 1, e) };
+        let (v, b) = symbol(code);
+        put(&mut out, v, b); put(&mut out, more, bits);
+        let (code, more, bits) = if d < 4 { (d, 0, 0) } else { let e = 31 - d.leading_zeros() - 1; (2 * e + (d >> e), d & (1 << e) - 1, e) };
+        put(&mut out, turned(code, 5), 5); put(&mut out, more, bits);
+        at += len;
+    }
+    let (v, b) = symbol(256);
+    put(&mut out, v, b); put(&mut out, 0, 7);
+    let (a, b) = raw.iter().fold((1u32, 0u32), |(a, b), &v| { let a = (a + v as u32) % 65521; (a, (b + a) % 65521) });
+    out.extend((b << 16 | a).to_be_bytes());
+    let mut file = b"\x89PNG\r\n\x1a\n".to_vec();
+    let mut piece = |kind: &[u8], body: &[u8]| {
+        file.extend((body.len() as u32).to_be_bytes());
+        let from = file.len();
+        file.extend(kind); file.extend(body);
+        let sum = !file[from..].iter().fold(!0u32, |c, &b| (0..8).fold(c ^ b as u32, |c, _| c >> 1 ^ if c & 1 != 0 { 0xEDB8_8320 } else { 0 }));
+        file.extend(sum.to_be_bytes());
+    };
+    let head: Vec<u8> = [(wide as u32).to_be_bytes(), (high as u32).to_be_bytes()].concat().into_iter().chain([8, 2, 0, 0, 0]).collect();
+    piece(b"IHDR", &head); piece(b"IDAT", &out); piece(b"IEND", &[]);
+    file
+}
+
 #[test]
 fn pictures_are_read() {
     // Two dots, red then half clear green, not packed.
@@ -58,4 +100,11 @@ fn pictures_are_read() {
     for (name, body) in [(b"IHDR", vec![0, 0, 0, 2, 0, 0, 0, 1, 8, 6, 0, 0, 0]), (b"IDAT", z), (b"IEND", vec![])] { d.extend((body.len() as u32).to_be_bytes()); d.extend(name); d.extend(body); d.extend([0; 4]); }
     assert_eq!(read(&d), Some((2, 1, vec![0xFF0000, 0x008000])));
     for n in 0..d.len() - 12 { assert_eq!(read(&d[..n]), None); }
+}
+
+#[test]
+fn a_picture_comes_back() {
+    let dots: Vec<u32> = (0..400 * 90).map(|k| if k / 400 % 3 == 0 { (k as u32).wrapping_mul(0x9E3779B1) >> 8 } else if k % 400 < 200 { 0x123456 } else { (k % 7) as u32 * 0x10203 }).collect();
+    let file = write(&dots, 400);
+    assert!(read(&file) == Some((400, 90, dots)) && file.len() < 90000, "{}", file.len());
 }

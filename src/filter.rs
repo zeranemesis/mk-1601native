@@ -3,10 +3,16 @@
 use crate::vdp::wide;
 use std::sync::{mpsc, OnceLock};
 
-pub const NAMES: [&str; 4] = ["PIXELS NETS", "LISSE (XBR)", "TELE CATHODIQUE", "ECRAN LCD"];
+pub const NAMES: [&str; 5] = ["PIXELS NETS", "LISSE (XBR)", "TELE CATHODIQUE", "ECRAN LCD", "TELE A TUBE, HALO"];
 const SMOOTH: u8 = 1;
 const TUBE: u8 = 2;
 const GRID: u8 = 3;
+/// Its glow and its glass are made by the graphics card; without one, it is `TUBE`.
+pub const GLOW: u8 = 4;
+
+/// What the player wants. `kind`: number in `NAMES`; `force`: of the smooth edges, up to 3; `melt`: patterns of dots become colours.
+#[derive(Clone, Copy, PartialEq, Default)]
+pub struct How { pub kind: u8, pub force: u8, pub melt: bool }
 
 /// A picture whose lines may hold more dots than their width: line `y` starts at `y * stride`, `scale` gives its dots
 /// for each column and its rows, `sub` apart.
@@ -64,21 +70,39 @@ const PAD: usize = 2;
 #[derive(Default)]
 pub struct Filter {
     /// One dot for each column, with two more on each side; then whether each line changed.
-    from: Vec<u32>, new: Vec<u32>, changed: Vec<bool>, scale: Vec<(u8, u8)>,
+    melted: Vec<u32>, from: Vec<u32>, new: Vec<u32>, changed: Vec<bool>, scale: Vec<(u8, u8)>,
     /// The picture before it is fitted to the window, then after, and what they were made for.
-    big: Vec<u32>, out: Vec<u32>, made: [usize; 6], size: (usize, usize),
+    big: Vec<u32>, out: Vec<u32>, made: [usize; 7], size: (usize, usize),
 }
 
 impl Filter {
-    /// Something was drawn over the last picture: the next one is made whole.
-    pub fn again(&mut self) { self.made = [0; 6]; }
+    fn again(&mut self) { self.made = [0; 7]; }
+    /// The last picture made, with something drawn over it: the next one is made whole.
+    pub fn put(&mut self, dots: Vec<u32>) { self.out = dots; self.again(); }
     /// The last picture made: its width, height, and dots.
     pub fn made(&self) -> (usize, usize, &[u32]) { (self.size.0, self.size.1, &self.out) }
     /// The picture at the size of the window, `to`, or as large as 1440 lines: its width, height, and dots.
-    pub fn apply(&mut self, kind: u8, s: &Source, to: (usize, usize)) -> (usize, usize, &mut [u32]) {
+    pub fn apply(&mut self, how: How, s: &Source, to: (usize, usize)) -> (usize, usize, &mut [u32]) {
         let (tw, th) = if to.1 > 1440 { (to.0 * 1440 / to.1, 1440) } else { (to.0.max(1), to.1.max(1)) };
         // Too small for lines to be seen.
-        let kind = if kind == TUBE && th < 2 * s.h || kind == GRID && th < 3 * s.h { 0 } else { kind };
+        let kind = match how.kind { TUBE | GLOW if th >= 2 * s.h => TUBE, GRID if th >= 3 * s.h => GRID, SMOOTH => SMOOTH, _ => 0 };
+        let k = self.enlarge(How { kind, ..how }, s, (tw, th));
+        if self.changed.contains(&true) {
+            fit(&self.big, (s.w * k, s.h * k), s.h, &self.changed, kind == TUBE, (tw, th), &mut self.out);
+            if kind == GRID { grid(&mut self.out, (tw, th), (s.w, s.h)); }
+        }
+        self.size = (tw, th);
+        (tw, th, &mut self.out)
+    }
+    /// For the graphics card, which does the rest: the picture with dots all of the same size, and its width.
+    pub fn plain(&mut self, how: How, s: &Source) -> (usize, &[u32]) { let k = self.enlarge(how, s, (0, 0)); (s.w * k, &self.big) }
+    /// Makes `big`, and tells how many times larger it is than the picture; `changed` tells its new lines.
+    fn enlarge(&mut self, how: How, s: &Source, (tw, th): (usize, usize)) -> usize {
+        let kind = how.kind;
+        let mut melted = std::mem::take(&mut self.melted);
+        let flat = s.scale[..s.h].iter().all(|&k| k == (1, 1));
+        if how.melt && flat { melt(s, &mut melted); }
+        let s = &if how.melt && flat { Source { dots: &melted, stride: s.w, sub: 0, left: 0, ..*s } } else { Source { ..*s } };
         let fine = |y: usize| s.scale[y] != (1, 1);
         let k = if kind == SMOOTH { 4 } else { (0..s.h).map(|y| s.scale[y].0.max(s.scale[y].1)).max().unwrap_or(1) as usize };
         let wide = s.w + 2 * PAD;
@@ -90,7 +114,7 @@ impl Filter {
             if a == 1 { self.new.extend_from_slice(row); } else { self.new.extend(row.iter().step_by(a)); }
             self.new.extend([row[row.len() - 1]; PAD]);
         }
-        let made = [kind as usize, s.w, s.h, k, tw, th];
+        let made = [kind as usize + 1, s.w, s.h, k, tw, th, how.force as usize];
         // shortcut: the grid is laid over whole pictures, to be laid line by line if it ever costs too much.
         let all = self.made != made || kind == GRID;
         self.made = made;
@@ -104,19 +128,50 @@ impl Filter {
             share(&mut self.big, s.w * k * k, |first, part| for (y, out) in part.chunks_exact_mut(s.w * k * k).enumerate() {
                 let y = first + y;
                 if !changed[y] { continue; }
-                if kind == SMOOTH && !fine(y) { smooth(&from[y * wide..(y + 2 * PAD + 1) * wide], wide, out); continue; }
+                if kind == SMOOTH && !fine(y) { smooth(&from[y * wide..(y + 2 * PAD + 1) * wide], wide, how.force as u32 + 1, out); continue; }
                 let (a, b) = (s.scale[y].0 as usize, s.scale[y].1 as usize);
                 for (r, line) in out.chunks_exact_mut(s.w * k).enumerate() {
                     let row = s.row(y, r * b / k);
                     if a == k { line.copy_from_slice(row); } else { for (o, &c) in line.chunks_exact_mut(k / a).zip(row) { o.fill(c); } }
                 }
             });
-            fit(&self.big, (s.w * k, s.h * k), s.h, changed, kind == TUBE, (tw, th), &mut self.out);
-            if kind == GRID { grid(&mut self.out, (tw, th), (s.w, s.h)); }
         }
-        self.size = (tw, th);
-        (tw, th, &mut self.out)
+        self.melted = melted;
+        k
     }
+}
+
+/// Games mixed two colours dot by dot, in columns or like a chessboard, and the blur of a television made a third one of them,
+/// or a veil. Here only what is clearly such a pattern is mixed: a colour that comes back every other dot, four times at
+/// least, and in the same way on the next line.
+fn melt(s: &Source, out: &mut Vec<u32>) {
+    let w = s.w;
+    out.clear();
+    out.resize(w * s.h, 0);
+    share(out, w, |first, part| {
+        let mut mixed = vec![false; w];
+        for (k, line) in part.chunks_exact_mut(w).enumerate() {
+            let y = first + k;
+            let row = s.row(y, 0);
+            line.copy_from_slice(row);
+            mixed.fill(false);
+            for x in 0..w.saturating_sub(6) {
+                let ink = row[x];
+                // Four times this colour, never between.
+                let comb = |r: &[u32], x: usize, n: usize| (0..n).all(|k| r[x + 2 * k] == ink) && (1..n).all(|k| r[x + 2 * k - 1] != ink);
+                if !comb(row, x, 4) { continue; }
+                let like = |y: usize| { let r = s.row(y, 0); comb(r, x, 4) || comb(r, x + 1, 3) };
+                if y > 0 && like(y - 1) || y + 1 < s.h && like(y + 1) { mixed[x..x + 7].fill(true); }
+            }
+            for x in 0..w {
+                if !mixed[x] { continue; }
+                let (a, b) = (row[x.saturating_sub(1)], row[(x + 1).min(w - 1)]);
+                // On an edge, the neighbour of the other side is not part of it.
+                let (a, b) = (if x == 0 || !mixed[x - 1] { b } else { a }, if x + 1 == w || !mixed[x + 1] { a } else { b });
+                line[x] = blend(row[x], blend(a, b, 128), 128);
+            }
+        }
+    });
 }
 
 /// Stretches without steps: Windows would drop or double some lines. Large dots stay sharp, only their edges are mixed.
@@ -205,8 +260,8 @@ fn apart(a: u32, b: u32) -> u32 {
     (((299 * r + 587 * g + 114 * b).abs() * 48 + (-169 * r - 331 * g + 500 * b).abs() * 7 + (500 * r - 419 * g - 81 * b).abs() * 6) / 1000) as u32
 }
 /// One line, four times larger, from itself and two more on each side. Hyllian's xBR: where a slanted edge passes, its
-/// corner takes the colour of the other side.
-fn smooth(near: &[u32], wide: usize, out: &mut [u32]) {
+/// corner takes the colour of the other side, `force` 4ths of it.
+fn smooth(near: &[u32], wide: usize, force: u32, out: &mut [u32]) {
     let d = apart;
     let like = |a: u32, b: u32| d(a, b) < 155;
     let w = wide - 2 * PAD;
@@ -224,7 +279,7 @@ fn smooth(near: &[u32], wide: usize, out: &mut [u32]) {
             let across = d(h, dd) + d(h, i5) + d(f, i4) + d(f, b) + 4 * d(e, i);
             if along > across { continue; }
             let ink = if d(e, f) <= d(e, h) { f } else { h };
-            let mut put = |k: usize, n: u32| { let o = &mut dots[CELLS[turn][k]]; *o = blend(*o, ink, n); };
+            let mut put = |k: usize, n: u32| { let n = n * force / 4; let o = &mut dots[CELLS[turn][k]]; *o = blend(*o, ink, n); };
             let edge = along < across && (!like(f, b) && !like(h, dd) || like(e, i) && !like(f, i4) && !like(h, i5) || like(e, g) || like(e, c));
             if !edge { put(15, 128); continue; }
             let (ke, ki) = (d(f, g), d(h, c));
@@ -249,22 +304,39 @@ fn filters_keep_the_picture() {
     for y in 0..h { for x in 0..y { dots[y * w * 16 + x] = 0xF8F8F8; } }
     let mut scale = vec![(1, 1); h];
     for round in 0..2 {
-        for (kind, high) in [(0, 720), (SMOOTH, 720), (SMOOTH, 1080), (TUBE, 1080), (TUBE, 300), (GRID, 1080), (0, 1600)] {
+        for (kind, high) in [(GLOW, 720), (0, 720), (SMOOTH, 720), (SMOOTH, 1080), (TUBE, 1080), (TUBE, 300), (GRID, 1080), (0, 1600)] {
             let mut f = Filter::default();
+            let kind = How { kind, force: 3, melt: false };
             let s = Source { dots: &dots, stride: w * 16, sub: w * 4, left: 0, w, h, scale: &scale };
             let (tw, th, out) = f.apply(kind, &s, (high * 4 / 3, high));
             assert!(out.len() == tw * th && th == high.min(1440));
             assert_eq!(out[tw - 1], 0);
             assert!(out.chunks(tw).any(|l| l[1] > 0xF0F0F0));
-            if kind == SMOOTH { assert!(out.iter().filter(|&&c| c != 0 && c != 0xF8F8F8).count() > h); }
+            if kind.kind == SMOOTH { assert!(out.iter().filter(|&&c| c != 0 && c != 0xF8F8F8).count() > h); }
             // Only what changed is drawn again, with the same result.
             dots[100 * w * 16 + 200] ^= 0x4080C0;
             let s = Source { dots: &dots, stride: w * 16, sub: w * 4, left: 0, w, h, scale: &scale };
             let partial = f.apply(kind, &s, (high * 4 / 3, high)).2.to_vec();
-            assert!(partial == Filter::default().apply(kind, &s, (high * 4 / 3, high)).2, "{round} {kind}");
+            assert!(partial == Filter::default().apply(kind, &s, (high * 4 / 3, high)).2, "{round} {}", kind.kind);
         }
         scale[50] = (4, 2);
     }
     let s = Source { dots: &dots, stride: w * 16, sub: w * 4, left: 0, w, h, scale: &scale };
     assert_eq!((s.small(0, 99, 100, 100), s.small(99, 0, 100, 100)), (0xF8F8F8, 0));
+}
+
+#[test]
+fn patterns_melt() {
+    let (w, h) = (32, 8);
+    let scale = vec![(1, 1); h];
+    let of = |f: &dyn Fn(usize, usize) -> u32| { let d: Vec<u32> = (0..w * h).map(|k| f(k % w, k / w)).collect(); let mut o = vec![]; melt(&Source { dots: &d, stride: w, sub: 0, left: 0, w, h, scale: &scale }, &mut o); (d, o) };
+    // A chessboard and columns become one colour, whatever lies behind.
+    for f in [&|x: usize, y: usize| if (x + y) % 2 == 0 { 0x808080 } else { 0 } as u32, &|x: usize, _: usize| if x % 2 == 0 { 0x808080 } else { 0 }] as [&dyn Fn(usize, usize) -> u32; 2] {
+        assert!(of(f).1.iter().all(|&c| c == 0x404040));
+    }
+    // Plain walls, lines, slopes and lone columns stay as they are.
+    for f in [&|_: usize, _: usize| 5u32, &|_: usize, y: usize| y as u32 % 2, &|x: usize, y: usize| (x > y) as u32, &|x: usize, _: usize| (x % 7 == 3 || x == 5) as u32, &|x: usize, y: usize| (y == 3 && x % 2 == 0) as u32] as [&dyn Fn(usize, usize) -> u32; 5] {
+        let (d, o) = of(f);
+        assert!(d == o);
+    }
 }

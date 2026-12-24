@@ -7,10 +7,10 @@ use std::collections::VecDeque;
 const FORMAT: u32 = 1;
 const PIECE: usize = 64;
 
-/// Choices of the player that change the picture, the sound or the pads: colours, every sprite shown, sound as filtered by the
-/// console, pads with six buttons, clocks for one of the 68000.
+/// Choices of the player that change the picture, the sound or the pads: colours, every sprite shown, more on both sides, number in
+/// `ui::CHIP`, loudness of the voices, pads with six buttons, clocks for one of the 68000.
 #[derive(Clone, Copy, PartialEq)]
-pub struct Look { pub tint: bool, pub all: bool, pub soft: bool, pub six: bool, pub turn: u32 }
+pub struct Look { pub tint: bool, pub all: bool, pub wide: bool, pub chip: u8, pub loud: [i32; 3], pub six: bool, pub turn: u32 }
 
 pub fn sum(d: &[u8]) -> u32 { d.iter().fold(0x811C_9DC5, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193)) }
 
@@ -19,7 +19,7 @@ impl Console {
     pub fn play(&mut self, keys: [u16; 4], skip: bool) { self.keys = keys; self.screen.skip = skip; self.hold_codes(); self.frame(); }
     pub fn look(&mut self, l: &Look) {
         if self.screen.tint != l.tint { self.screen.tint = l.tint; self.screen.stale(); }
-        (self.screen.all, self.soft, self.six) = (l.all, l.soft, l.six);
+        (self.screen.all, self.screen.wide, self.soft, self.plain, self.loud, self.six) = (l.all, l.wide, l.chip != 2, l.chip == 1, l.loud, l.six);
         self.speed(l.turn);
     }
 

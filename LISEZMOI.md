@@ -6,7 +6,7 @@ Un seul programme Windows, sans installation : `target/release/mk-1601native.exe
 - Double-clic : le lanceur. Choisir le dossier des jeux (`.md`, `.gen`, `.bin`, `.smd`, `.68k`, `.zip`, et zip dans un zip) : rien n'est extrait.
 - Ou déposer un jeu, un zip ou un dossier sur le programme.
 - Échap : menu, réglages, touches. F5 / F7 : sauver / charger l'état (6 emplacements avec leur image).
-  Tab : accéléré. Retour arrière : remonter le temps. Un jeu s'ouvre toujours en plein écran ; F11 passe en fenêtre.
+  F12 : capture d'écran. F8 : ralenti (moitié, quart). F9 : image par image, F8 pour reprendre. Tab : accéléré. Retour arrière : remonter le temps. Un jeu s'ouvre toujours en plein écran ; F11 passe en fenêtre.
 - Dans le lanceur : flèches pour choisir une jaquette, Page haut et Page bas pour changer d'onglet, lettres pour chercher, Tab pour les réglages.
 - Manettes Xbox et autres, jusqu'à quatre joueurs : X/A/B = A/B/C, LB/Y/RB = X/Y/Z, Back = MODE,
   gâchettes pour accélérer et remonter le temps, Back + Start pour le menu.
@@ -32,8 +32,18 @@ un jeu sans image garde une boîte à son nom.
 
 ## Image et écran
 
-Le réglage IMAGE : SUIT L'ECRAN fait passer l'image par la carte graphique (Direct3D 9), au rythme exact de l'écran : ni déchirure, ni à-coup.
-Il s'adapte tout seul aux écrans dont la fréquence ne va pas avec le jeu, et SIMPLE revient à l'ancien affichage.
+Réglages, IMAGE. Filtres, trames et largeur sont coupés au départ, pour garder l'image d'origine.
+
+- FILTRE : pixels nets, lissé (xBR, avec sa force dans LISSAGE), télé cathodique, écran LCD, et télé à tube avec halo, bandes de couleur
+  et verre bombé (TUBE BOMBE le rend plat). Ce dernier demande la carte graphique ; sans elle, c'est la télé cathodique simple qui sert.
+  Une capture d'écran prise avec lui montre aussi la télé cathodique simple.
+- TRAMES EN TRANSPARENCE : les damiers et les colonnes de points que la télévision mélangeait deviennent de vraies couleurs.
+- LARGEUR : 16:9 montre 56 points de décor de plus de chaque côté (48 pour les jeux en 256 points). Le jeu n'en sait rien : selon les jeux, on y voit
+  la suite du décor, un ancien décor, ou des personnages qui apparaissent d'un coup. JEUX CONNUS ne l'applique qu'à ceux signalés comme
+  marchant ainsi (Streets of Rage, Thunder Force IV, World of Illusion). Il vaut mieux le régler jeu par jeu.
+- PIXELS ENTIERS : image un peu plus petite, dont tous les points ont la même taille.
+- RYTHME, SUIT L'ECRAN : l'image passe par la carte graphique (Direct3D 9), au rythme exact de l'écran : ni déchirure, ni à-coup.
+  Il s'adapte tout seul aux écrans dont la fréquence ne va pas avec le jeu, et SIMPLE revient à l'ancien affichage.
 
 ## En cas de plantage
 
@@ -52,9 +62,18 @@ Un téléchargement est refusé s'il ne laisse pas au moins 64 Mo libres.
 
 ## Réglages
 
-Au départ, tout est comme sur la console : couleurs, sprites, son et vitesse. Les améliorations se choisissent ensuite :
-filtres d'image, couleurs vives, sprites sans clignotement, son clair, 68000 accéléré contre les ralentis (×1,4 à ×2,3), images jouées en avance pour réduire le temps de réponse, vitesse de l'avance rapide, région,
-manettes à 3 ou 6 boutons, touches, et quel joueur a le clavier.
+Au départ, tout est comme sur la console : couleurs, sprites, son et vitesse. Les améliorations se choisissent ensuite, par thème :
+
+- IMAGE : voir ci-dessus, avec les couleurs vives et les sprites sans clignotement ;
+- SON : console (comme la console, modèle 1 plus rugueux, ou clair), volume de la synthèse FM, des sons simples et des voix, délai court ou long (à prendre si le son craque) ;
+- JEU : 68000 accéléré contre les ralentis (×1,4 à ×2,3), images jouées en avance pour réduire le temps de réponse, vitesse de l'avance rapide, région ;
+- COMMANDES : boutons de la manette (chacun au choix, avec tir automatique), touches du clavier, 3 ou 6 boutons, zone morte du stick, joueur qui a le clavier.
+  Les manettes Xbox et les autres marchent ensemble.
+
+En jeu, POUR CE JEU SEULEMENT garde à part tous les réglages d'image, de son, de jeu et de commandes : les autres jeux ne changent pas.
+
+GARDER OU J'AI QUITTE : en quittant un jeu, l'endroit est gardé. Le lanceur propose alors REPRENDRE LA PARTIE ou RECOMMENCER LE JEU ;
+un jeu ouvert directement reprend tout seul.
 
 ## À trois ou quatre, à la souris, au pistolet
 
@@ -69,7 +88,7 @@ pas partie, et le réglage LANGUE pour en changer. Les jeux, eux, restent dans l
 
 Le programme n'est pas signé : un antivirus peut le bloquer au premier lancement.
 
-Seul dossier écrit : `%APPDATA%\mk-1601native` (réglages, sauvegardes, états, mods), et celui des mods s'il a été déplacé.
+Seul dossier écrit : `%APPDATA%\mk-1601native` (réglages, sauvegardes, états, mods, jaquettes, captures d'écran), et celui des mods s'il a été déplacé.
 
 ## Codes de triche
 
@@ -104,7 +123,8 @@ ni du Z80, ni de la puce SVP de Virtua Racing.
 | `console.rs`, `filter.rs`, `ui.rs`, `win.rs`, `zip.rs`, `png.rs` | états, filtres, menus, fenêtre, archives, images |
 | `ports.rs` | adaptateurs à 4 manettes, souris, pistolets |
 | `heart.rs`, `master.rs` | boîtier HeartBeat ; jeux Master System sur cartouche Mega Drive |
-| `art.rs`, `gpu.rs`, `crash.rs`, `delta.rs` | jaquettes ; carte graphique ; rapport de plantage ; patchs xdelta |
+| `gpu.rs`, `tube.hlsl`, `audio.rs` | carte graphique et ses filtres ; son à délai court |
+| `art.rs`, `crash.rs`, `delta.rs` | jaquettes ; rapport de plantage ; patchs xdelta |
 | `cheats.rs` | codes Game Genie et Action Replay |
 | `lang.rs` | textes en cinq langues |
 | `mods.rs` | patchs, GameBanana et place sur le disque |
@@ -125,7 +145,7 @@ Pour comparer avec un autre programme, `--bench` lit ces variables : `PLAY` (tou
 Les essais tournent aussi sur GitHub, sous Windows, à chaque envoi.
 Les travaux d'autres personnes sur lesquels le programme s'appuie sont dans `LICENCES.txt`.
 
-Non géré : Mega-CD et 32X (deux autres consoles : leurs disques, leurs jeux et leurs BIOS ne démarrent pas), écran large.
+Non géré : Mega-CD et 32X (deux autres consoles : leurs disques, leurs jeux et leurs BIOS ne démarrent pas).
 
 Ne démarrent pas non plus, comme sur l'émulateur qui sert de comparaison : les sept programmes « Game no Kanzume Vol. 1 » et « Vol. 2 »,
 copies incomplètes tirées d'un disque (les mêmes jeux marchent en version « Sega Game Toshokan »), Pro Action Replay 2 sans cartouche

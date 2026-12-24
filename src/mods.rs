@@ -285,7 +285,7 @@ fn about(page: &str, game: &[String]) -> bool {
 }
 fn wanted(name: &str) -> bool { is_patch(name) || is_game(name) }
 /// Names from the site become names of files: nothing that leads elsewhere.
-fn safe(name: &str, n: usize) -> String { let t: String = name.chars().filter(|c| c.is_alphanumeric() || " -_()".contains(*c)).take(n).collect(); t.trim().into() }
+pub fn safe(name: &str, n: usize) -> String { let t: String = name.chars().filter(|c| c.is_alphanumeric() || " -_()".contains(*c)).take(n).collect(); t.trim().into() }
 /// By whom, what it says, and the picture as the site keeps it.
 fn told(page: &Json, get: &dyn Fn(&str) -> Option<Vec<u8>>) -> (String, String, Option<Vec<u8>>) {
     // The page may do without a picture, and only the server of the site is asked for it.
