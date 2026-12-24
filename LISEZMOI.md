@@ -6,21 +6,49 @@ Un seul programme Windows, sans installation : `target/release/mk-1601native.exe
 - Double-clic : le lanceur. Choisir le dossier des jeux (`.md`, `.gen`, `.bin`, `.smd`, `.68k`, `.zip`, et zip dans un zip) : rien n'est extrait.
 - Ou déposer un jeu, un zip ou un dossier sur le programme.
 - Échap : menu, réglages, touches. F5 / F7 : sauver / charger l'état (6 emplacements avec leur image).
-  Tab : accéléré. Retour arrière : remonter le temps. Les jeux s'ouvrent en plein écran ; F11 passe en fenêtre, et ce choix est gardé.
+  F12 : capture d'écran. F8 : ralenti (moitié, quart). F9 : image par image, F8 pour reprendre. Tab : accéléré. Retour arrière : remonter le temps. Un jeu s'ouvre toujours en plein écran ; F11 passe en fenêtre.
+- Dans le lanceur : flèches pour choisir une jaquette, Page haut et Page bas pour changer d'onglet, lettres pour chercher, Tab pour les réglages.
 - Manettes Xbox et autres, jusqu'à quatre joueurs : X/A/B = A/B/C, LB/Y/RB = X/Y/Z, Back = MODE,
   gâchettes pour accélérer et remonter le temps, Back + Start pour le menu.
 - La région vient du nom du fichier (USA, Japon, Europe), sinon du jeu ; un réglage permet de l'imposer.
 
 ## Mods
 
-Dans le lanceur, choisir un jeu puis MODS. Un mod est soit un patch (IPS, BPS, UPS), appliqué en mémoire, soit un jeu entier modifié.
+Dans le lanceur, choisir un jeu puis MODS. Un mod est soit un patch (IPS, BPS, UPS, xdelta), appliqué en mémoire, soit un jeu entier modifié.
 Le jeu d'origine n'est jamais touché, et chaque mod a ses propres sauvegardes et états. Il peut venir :
 
 - de GameBanana : le lanceur cherche le jeu, liste ses mods, et montre à côté de la liste l'image, l'auteur et la description
   de celui qui est choisi, puis la taille de ses fichiers. L'image et la description restent avec le mod installé (`.fiche`). Seul le fichier choisi est téléchargé, et seulement si l'antivirus du site l'a jugé sain ;
 - d'ailleurs : poser `Jeu.ips` ou `Jeu - Nom.bps` à côté du jeu.
 
-Non gérés : xdelta, archives 7z et rar.
+Les archives zip sont lues par le programme. Les archives 7z et rar le sont par l'outil `tar` de Windows, présent dans Windows 11 à jour ;
+sur un Windows plus ancien, le lanceur le dit et il faut un mod en zip. Les patchs xdelta à compression secondaire DJW ou FGK, très rares, sont refusés.
+
+## Jaquettes
+
+Les images des boîtes sont demandées à GitHub (projet libretro-thumbnails) d'après le nom du fichier, puis gardées en petit dans
+`%APPDATA%\mk-1601native\jaquettes`. Seul le nom du jeu tel que ce projet l'écrit est envoyé. Le réglage JAQUETTES (INTERNET) coupe toute demande ;
+un jeu sans image garde une boîte à son nom.
+
+## Image et écran
+
+Réglages, IMAGE. Filtres, trames et largeur sont coupés au départ, pour garder l'image d'origine.
+
+- FILTRE : pixels nets, lissé (xBR, avec sa force dans LISSAGE), télé cathodique, écran LCD, et télé à tube avec halo, bandes de couleur
+  et verre bombé (TUBE BOMBE le rend plat). Ce dernier demande la carte graphique ; sans elle, c'est la télé cathodique simple qui sert.
+  Une capture d'écran prise avec lui montre aussi la télé cathodique simple.
+- TRAMES EN TRANSPARENCE : les damiers et les colonnes de points que la télévision mélangeait deviennent de vraies couleurs.
+- LARGEUR : 16:9 montre 56 points de décor de plus de chaque côté (48 pour les jeux en 256 points). Le jeu n'en sait rien : selon les jeux, on y voit
+  la suite du décor, un ancien décor, ou des personnages qui apparaissent d'un coup. JEUX CONNUS ne l'applique qu'à ceux signalés comme
+  marchant ainsi (Streets of Rage, Thunder Force IV, World of Illusion). Il vaut mieux le régler jeu par jeu.
+- PIXELS ENTIERS : image un peu plus petite, dont tous les points ont la même taille.
+- RYTHME, SUIT L'ECRAN : l'image passe par la carte graphique (Direct3D 9), au rythme exact de l'écran : ni déchirure, ni à-coup.
+  Il s'adapte tout seul aux écrans dont la fréquence ne va pas avec le jeu, et SIMPLE revient à l'ancien affichage.
+
+## En cas de plantage
+
+Le programme écrit `plantage.txt` dans `%APPDATA%\mk-1601native` : version, date, nom du jeu, endroit de l'erreur. Rien n'est envoyé.
+Au lancement suivant il devient `dernier-plantage.txt`, et le lanceur le signale.
 
 ### Espace disque
 
@@ -34,9 +62,18 @@ Un téléchargement est refusé s'il ne laisse pas au moins 64 Mo libres.
 
 ## Réglages
 
-Au départ, tout est comme sur la console : couleurs, sprites, son et vitesse. Les améliorations se choisissent ensuite :
-filtres d'image, couleurs vives, sprites sans clignotement, son clair, 68000 accéléré contre les ralentis (×1,4 à ×2,3), images jouées en avance pour réduire le temps de réponse, vitesse de l'avance rapide, région,
-manettes à 3 ou 6 boutons, touches, et quel joueur a le clavier.
+Au départ, tout est comme sur la console : couleurs, sprites, son et vitesse. Les améliorations se choisissent ensuite, par thème :
+
+- IMAGE : voir ci-dessus, avec les couleurs vives et les sprites sans clignotement ;
+- SON : console (comme la console, modèle 1 plus rugueux, ou clair), volume de la synthèse FM, des sons simples et des voix, délai court ou long (à prendre si le son craque) ;
+- JEU : 68000 accéléré contre les ralentis (×1,4 à ×2,3), images jouées en avance pour réduire le temps de réponse, vitesse de l'avance rapide, région ;
+- COMMANDES : boutons de la manette (chacun au choix, avec tir automatique), touches du clavier, 3 ou 6 boutons, zone morte du stick, joueur qui a le clavier.
+  Les manettes Xbox et les autres marchent ensemble.
+
+En jeu, POUR CE JEU SEULEMENT garde à part tous les réglages d'image, de son, de jeu et de commandes : les autres jeux ne changent pas.
+
+GARDER OU J'AI QUITTE : en quittant un jeu, l'endroit est gardé. Le lanceur propose alors REPRENDRE LA PARTIE ou RECOMMENCER LE JEU ;
+un jeu ouvert directement reprend tout seul.
 
 ## À trois ou quatre, à la souris, au pistolet
 
@@ -51,7 +88,7 @@ pas partie, et le réglage LANGUE pour en changer. Les jeux, eux, restent dans l
 
 Le programme n'est pas signé : un antivirus peut le bloquer au premier lancement.
 
-Seul dossier écrit : `%APPDATA%\mk-1601native` (réglages, sauvegardes, états, mods), et celui des mods s'il a été déplacé.
+Seul dossier écrit : `%APPDATA%\mk-1601native` (réglages, sauvegardes, états, mods, jaquettes, captures d'écran), et celui des mods s'il a été déplacé.
 
 ## Codes de triche
 
@@ -74,8 +111,8 @@ Mode « softcore » seulement. Le site ne connaît pas ce programme : il peut re
 ## Comment
 
 Au chargement, le programme suit le code du jeu depuis son départ et traduit d'avance tous les blocs qu'il trouve ;
-ceux qu'on n'atteint que par un calcul sont traduits à leur première exécution. Les instructions du 68000 et du Z80 ne sont
-jamais interprétées. Seule exception : la puce SVP de Virtua Racing, qui l'est.
+ceux qu'on n'atteint que par un calcul sont traduits à leur première exécution. Aucune instruction n'est interprétée : ni du 68000,
+ni du Z80, ni de la puce SVP de Virtua Racing.
 
 | Fichier | Rôle |
 |---|---|
@@ -86,6 +123,8 @@ jamais interprétées. Seule exception : la puce SVP de Virtua Racing, qui l'est
 | `console.rs`, `filter.rs`, `ui.rs`, `win.rs`, `zip.rs`, `png.rs` | états, filtres, menus, fenêtre, archives, images |
 | `ports.rs` | adaptateurs à 4 manettes, souris, pistolets |
 | `heart.rs`, `master.rs` | boîtier HeartBeat ; jeux Master System sur cartouche Mega Drive |
+| `gpu.rs`, `tube.hlsl`, `audio.rs` | carte graphique et ses filtres ; son à délai court |
+| `art.rs`, `crash.rs`, `delta.rs` | jaquettes ; rapport de plantage ; patchs xdelta |
 | `cheats.rs` | codes Game Genie et Action Replay |
 | `lang.rs` | textes en cinq langues |
 | `mods.rs` | patchs, GameBanana et place sur le disque |
@@ -100,9 +139,13 @@ jamais interprétées. Seule exception : la puce SVP de Virtua Racing, qui l'est
 
 Pour comparer avec un autre programme, `--bench` lit ces variables : `PLAY` (touches), `FRAMES` (une image sur 20 dans un fichier),
 `ALL` (sprites sans limite), `THREE` (manettes à 3 boutons), `STEP` (une instruction à la fois), `REGION`, `CODES` (codes de triche, séparés par des espaces),
-`PLUG` (`four`, `mouse` ou `auto`), `PORT`, `MOVE` et `AIM` (déplacement ou visée, `x,y`), `MEMORY` (la mémoire à la fin, dans un fichier).
+`PLUG` (`four`, `mouse` ou `auto`), `PORT`, `MOVE` et `AIM` (déplacement ou visée, `x,y`), `MEMORY` (la mémoire à la fin, dans un fichier),
+`CRASH` (plante exprès à cette image, pour essayer le rapport).
 
-Non géré : Mega-CD et 32X (deux autres consoles : leurs disques, leurs jeux et leurs BIOS ne démarrent pas), écran large.
+Les essais tournent aussi sur GitHub, sous Windows, à chaque envoi.
+Les travaux d'autres personnes sur lesquels le programme s'appuie sont dans `LICENCES.txt`.
+
+Non géré : Mega-CD et 32X (deux autres consoles : leurs disques, leurs jeux et leurs BIOS ne démarrent pas).
 
 Ne démarrent pas non plus, comme sur l'émulateur qui sert de comparaison : les sept programmes « Game no Kanzume Vol. 1 » et « Vol. 2 »,
 copies incomplètes tirées d'un disque (les mêmes jeux marchent en version « Sega Game Toshokan »), Pro Action Replay 2 sans cartouche

@@ -1,7 +1,7 @@
 //! mk-1601native: Mega Drive games turned into native code in memory, then run. No emulated processor, nothing of a game on the disk.
 #![windows_subsystem = "windows"]
 #![allow(function_casts_as_integer)]
-mod asm; mod cart; mod cheats; mod console; mod filter; mod jit; mod lang; mod m68k; mod md; mod mods; mod net; mod png; mod heart; mod master;
+mod art; mod asm; mod audio; mod cart; mod cheats; mod console; mod crash; mod delta; mod filter; mod gpu; mod jit; mod lang; mod m68k; mod md; mod mods; mod net; mod png; mod heart; mod master;
 mod ports; mod ra; mod sound; mod svp; mod ui; mod vdp; mod win; mod z80; mod zip;
 
 /// Year, month, day, day of the week, hours, minutes, seconds.
@@ -40,7 +40,11 @@ fn bench(rom: &str, n: u32, out: &str) {
     let plug = match std::env::var("PLUG").as_deref() { Ok("four") => ports::Plug::Four, Ok("auto") => ports::device(&c.rom), Ok("mouse") => ports::Plug::Mouse, _ => ports::Plug::Pads };
     if let Ok(v) = std::env::var("PORT") { c.at = v.parse().unwrap(); }
     let pair = |name: &str| std::env::var(name).ok().map(|v| { let (x, y) = v.split_once(',').unwrap(); (x.parse().unwrap(), y.parse().unwrap()) });
+    // CRASH: stops at this picture, to try the report.
+    let crash = std::env::var("CRASH").ok().and_then(|v| v.parse().ok());
+    crash::playing(&std::path::Path::new(rom).file_stem().unwrap_or_default().to_string_lossy(), Some(&mut c));
     for f in 0..n {
+        if crash == Some(f) { unsafe { std::ptr::null_mut::<u32>().wrapping_add(f as usize).write_volatile(1); } }
         if let Some(l) = &script {
             let k: [u16; 5] = std::array::from_fn(|n| l.iter().filter(|p| p.3 == n && (p.0..p.1).contains(&f)).fold(0, |k, p| k | p.2));
             c.point(plug, ports::Pointer { by: pair("MOVE").unwrap_or_default(), on: pair("AIM"), buttons: k[4] as u8 });
@@ -69,6 +73,7 @@ fn bench(rom: &str, n: u32, out: &str) {
 
 fn main() {
     full_speed();
+    crash::watch(win::crash_path());
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--bench", rom, n, out] => bench(rom, n.parse().expect("nombre d'images"), out),

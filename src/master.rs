@@ -127,7 +127,7 @@ impl Md {
         if (*m).line == (*c).vdp.lines {
             (*m).line = 0;
             (*c).vdp.frame += 1;
-            if !(*c).screen.skip { ((*c).screen.w, (*c).screen.h) = (256, HIGH as usize); }
+            if !(*c).screen.skip { ((*c).screen.w, (*c).screen.h, (*c).screen.side) = (256, HIGH as usize, 0); }
         }
     }
 

@@ -16,7 +16,8 @@ macro_rules! wide { ($(#[$m:meta])* $v:vis fn $name:ident($($a:ident: $t:ty),* $
 } }
 pub(crate) use wide;
 
-pub const W: usize = 320;
+/// Most dots on a line: 320, and what a wide screen shows besides.
+pub const W: usize = 320 + 2 * 56;
 pub const H: usize = 240;
 /// Clocks from the end of a line to the first dot of the next one.
 const SHOWN: u64 = 840;
@@ -39,9 +40,10 @@ pub struct Vdp {
 pub struct Screen {
     pub dots: Vec<u32>, pub skip: bool, scale: [(u8, u8); H], pub w: usize, pub h: usize, line: [[u8; W]; 2],
     inks: [u32; 192], stale: bool, pub tint: bool, /** As many sprites on a line as the game wants. */ pub all: bool,
+    /** A picture for wide screens. */ pub wide: bool, /** What it adds on each side of this one. */ pub side: usize,
 }
 impl Screen {
-    pub fn new() -> Screen { Screen { dots: vec![0; W * 2 * H], skip: false, scale: [(1, 1); H], w: W, h: 224, line: [[0; W]; 2], inks: [0; 192], stale: true, tint: false, all: false } }
+    pub fn new() -> Screen { Screen { dots: vec![0; W * 2 * H], skip: false, scale: [(1, 1); H], w: 320, h: 224, line: [[0; W]; 2], inks: [0; 192], stale: true, tint: false, all: false, wide: false, side: 0 } }
     pub fn source(&self) -> Source<'_> { Source { dots: &self.dots, stride: W * 2, sub: W, left: 0, w: self.w, h: self.h, scale: &self.scale } }
     /// A line made elsewhere, in colours.
     pub fn row(&mut self, y: usize, dots: impl Iterator<Item = u32>) { self.scale[y] = (1, 1); for (o, d) in self.dots[y * 2 * W..].iter_mut().zip(dots) { *o = d; } }
@@ -98,6 +100,13 @@ fn ink(c: u16, light: usize, tint: bool) -> u32 {
         if tint { SEEN[k] } else { k as u32 * 255 / 14 }
     };
     one(c >> 1) << 16 | one(c >> 5) << 8 | one(c >> 9)
+}
+
+/// Games whose name says that they draw what lies on both sides of the picture: tried by others with wide screens.
+/// shortcut: three games, those reported to work as they are; add the others as they are tried.
+pub fn known_wide(rom: &[u8]) -> bool {
+    let names: String = rom.get(0x120..0x180).unwrap_or(&[]).split(|b| !b.is_ascii_alphanumeric()).filter(|w| !w.is_empty()).map(|w| format!(" {}", String::from_utf8_lossy(w).to_uppercase())).collect();
+    ["STREETS OF RAGE", "BARE KNUCKLE", "THUNDER FORCE IV", "THUNDER FORCE 4", "LIGHTENING FORCE", "WORLD OF ILLUSION"].iter().any(|n| names.contains(n))
 }
 
 impl Vdp {
@@ -318,7 +327,7 @@ impl Md {
     pub fn catch_up(&mut self) { let v = &self.vdp; if v.drawn == 0 && v.y < v.high() && self.cpu.cyc >= v.line_at + SHOWN { self.draw(); } }
     /// The next line begins.
     pub fn next_line(&mut self) {
-        if self.vdp.y < self.vdp.high() { if self.vdp.drawn == 0 { self.draw(); } self.paint(W); }
+        if self.vdp.y < self.vdp.high() { if self.vdp.drawn == 0 { self.draw(); } self.paint(320); }
         let v = &mut self.vdp;
         v.line_at = v.ev_at;
         // Read once for the whole line, as it begins: what the interrupt of Panorama Cotton or Comix Zone writes is for the next.
@@ -347,10 +356,13 @@ impl Md {
         let y = self.vdp.y as usize;
         let on = self.vdp.r[1] & 64 != 0 && self.vdp.r[1] & 4 != 0;
         let double = self.vdp.double();
+        // Of the same shape for both widths.
+        let side = if self.screen.wide { if self.vdp.large() { 56 } else { 48 } } else { 0 };
         let mut sprites = [[0u8; W]; 2];
-        if on { for s in 0..=double as usize { self.sprites(if double { y * 2 + s } else { y }, &mut sprites[s]); } } else { self.vdp.crowded = 0; }
+        if on { for s in 0..=double as usize { self.sprites(if double { y * 2 + s } else { y }, side, &mut sprites[s]); } } else { self.vdp.crowded = 0; }
         if self.screen.skip { return; }
-        if y == 0 { self.screen.w = self.vdp.width(); }
+        // The first line decides for the picture.
+        if y == 0 { (self.screen.w, self.screen.side) = (self.vdp.width() + 2 * side, side); }
         self.screen.scale[y] = if double { (1, 2) } else { (1, 1) };
         let r = self.vdp.r;
         for s in 0..=double as usize {
@@ -359,15 +371,15 @@ impl Md {
             if on {
                 let yy = if double { y * 2 + s } else { y };
                 let (mut a, mut b) = ([0; W], [0; W]);
-                self.plane(yy, y, 0, &mut a);
-                self.plane(yy, y, 1, &mut b);
+                self.plane(yy, y, 0, side, &mut a);
+                self.plane(yy, y, 1, side, &mut b);
                 if r[12] & 8 != 0 { lay_lit(&a, &b, &sprites[s], back, &mut line); } else { lay(&a, &b, &sprites[s], back, &mut line); }
-                if r[0] & 32 != 0 { line[..8].fill(back); }
+                if r[0] & 32 != 0 && side == 0 { line[..8].fill(back); }
             }
             self.screen.line[s] = line;
         }
     }
-    /// Turns the dots of the line into colours, up to `to`.
+    /// Turns the dots of the line into colours, up to `to`; both sides go with the first and the last ones.
     fn paint(&mut self, to: usize) {
         if self.screen.skip { return; }
         let (from, w) = (self.vdp.x as usize, self.vdp.width());
@@ -375,6 +387,8 @@ impl Md {
         if from >= to { return; }
         self.vdp.x = to as u32;
         let s = &mut self.screen;
+        let side = if s.wide { if w == 320 { 56 } else { 48 } } else { 0 };
+        let (from, to, w) = (if from == 0 { 0 } else { from + side }, if to == w { to + 2 * side } else { to + side }, w + 2 * side);
         if s.stale { s.stale = false; for l in 0..3 { for k in 0..64 { s.inks[l * 64 + k] = ink(self.vdp.cram[k], l, s.tint); } } }
         let y = self.vdp.y as usize;
         // A line of another width than the picture stays in its middle.
@@ -396,11 +410,11 @@ impl Md {
         let v = u32::from_be_bytes([self.mem[a], self.mem[a + 1], self.mem[a + 2], self.mem[a + 3]]);
         eight(v, name & 0x800 != 0) | ((name >> 9 & 0x70) as u64) * ONES
     }
-    /// Layer A with the window, or B. `yy`: line, counted twice as fine when the picture is.
-    fn plane(&self, yy: usize, y: usize, k: usize, out: &mut [u8; W]) {
+    /// Layer A with the window, or B. `yy`: line, counted twice as fine when the picture is; `side`: dots more on each side.
+    fn plane(&self, yy: usize, y: usize, k: usize, side: usize, out: &mut [u8; W]) {
         let v = &self.vdp;
         let (r, w, double) = (&v.r, v.width(), v.double());
-        let (mut from, mut to) = (0, w);
+        let (mut from, mut to) = (0, w + 2 * side);
         if k == 0 {
             // The window takes the place of layer A.
             let (h, down) = ((r[18] & 31) as usize * 8, r[18] & 128 != 0);
@@ -411,8 +425,10 @@ impl Md {
                 let base = (r[3] as usize & if v.large() { 0x3C } else { 0x3E }) << 10;
                 let (line, fine) = if double { (yy >> 4, yy & 15) } else { (yy >> 3, yy & 7) };
                 let row = base + line * if v.large() { 128 } else { 64 };
-                for c in a / 8..b / 8 { let d = self.cell(self.word(row + c * 2), fine, double); out[c * 8..c * 8 + 8].copy_from_slice(&d.to_le_bytes()); }
-                if a == 0 { from = b; } else { to = a; }
+                for c in a / 8..b / 8 { let d = self.cell(self.word(row + c * 2), fine, double); out[side + c * 8..side + c * 8 + 8].copy_from_slice(&d.to_le_bytes()); }
+                // It says nothing of the sides: layer A stays on the one it does not touch.
+                if whole { return; }
+                if a == 0 { from = side + b; } else { to = side + a; }
             }
             if from >= to { return; }
         }
@@ -423,20 +439,22 @@ impl Md {
         let across = self.word(((r[13] as usize & 63) << 10) + line * 4 + k * 2) & 0x3FF;
         let (shift, mask) = if double { (4, 15) } else { (3, 7) };
         let row = |c: i32| -> usize {
-            let s = if r[11] & 4 == 0 { v.vsram[62 + k] } else if c < 0 { if v.large() { v.vsram[38] & v.vsram[39] } else { 0 } } else { v.vsram[c as usize * 2 + k & 63] };
+            let s = if r[11] & 4 == 0 { v.vsram[62 + k] } else if c < 0 && side == 0 { if v.large() { v.vsram[38] & v.vsram[39] } else { 0 } } else { v.vsram[c.clamp(0, w as i32 / 16 - 1) as usize * 2 + k] };
             yy + s as usize
         };
         let fine = across & 15;
         // Two cells at a time: they share their vertical shift.
         let mut line = [0u8; W + 32];
         let first = wide * 8 - (across & !15) % (wide * 8);
-        for c in 0..w / 16 + 1 {
-            let c = c as i32 - 1 + (fine == 0) as i32;
-            let x = (c * 16 + fine as i32 + 16) as usize;
+        let more = side.div_ceil(16) as i32;
+        for c in -1 - more + (fine == 0) as i32..w as i32 / 16 + more + (fine == 0) as i32 {
+            let x = c * 16 + fine as i32 + 16 + side as i32;
+            if x < 0 { continue; }
+            let x = x as usize;
             if x > to + 16 || x + 16 <= from + 16 { continue; }
             let yy = row(c);
             let names = base + ((yy >> shift & rows) * step & 0x1FFF);
-            let col = ((first as i32 + c * 16) as usize) / 8;
+            let col = (first as i32 + c * 16).rem_euclid(wide as i32 * 8) as usize / 8;
             for half in 0..2 {
                 let d = self.cell(self.word(names + (col + half & wide - 1) * 2), yy & mask, double);
                 line[x + half * 8..x + half * 8 + 8].copy_from_slice(&d.to_le_bytes());
@@ -444,7 +462,7 @@ impl Md {
         }
         out[from..to].copy_from_slice(&line[from + 16..to + 16]);
     }
-    fn sprites(&mut self, yy: usize, out: &mut [u8; W]) {
+    fn sprites(&mut self, yy: usize, side: usize, out: &mut [u8; W]) {
         let v = &self.vdp;
         let (large, double, w) = (v.large(), v.double(), v.width());
         let (most, on_line, dots) = if large { (80, 20, 320i32) } else { (64, 16, 256) };
@@ -481,11 +499,13 @@ impl Md {
                     let cell = name & 0xE800 | name + across * rows + (row >> shift) & 0x7FF;
                     let d = self.cell(cell, row & (1 << shift) - 1, double);
                     let x = x + c * 8;
-                    if d & 0x0F0F_0F0F_0F0F_0F0F == 0 || x + 8 <= 128 || x >= 128 + w { blank += 8; continue; }
+                    if d & 0x0F0F_0F0F_0F0F_0F0F == 0 || x + 8 <= 128 - side || x >= 128 + w + side { blank += 8; continue; }
+                    // Beside the picture of the console: nothing the game could know of.
+                    let beside = x + 8 <= 128 || x >= 128 + w;
                     let old = u64::from_le_bytes(line[x..x + 8].try_into().unwrap());
                     // The first one drawn stays.
                     let full = |v: u64| ((v & 0x0F0F_0F0F_0F0F_0F0F) + 0x7F7F_7F7F_7F7F_7F7F >> 7 & ONES) * 255;
-                    if full(old) & full(d) != 0 && !over { flags |= 1; }
+                    if full(old) & full(d) != 0 && !over && !beside { flags |= 1; }
                     let new = old | d & full(d) & !full(old);
                     line[x..x + 8].copy_from_slice(&new.to_le_bytes());
                 }
@@ -495,6 +515,39 @@ impl Md {
         }
         self.vdp.flags |= flags;
         self.vdp.crowded = (left <= 0) as _;
-        out[..w].copy_from_slice(&line[128..128 + w]);
+        out[..w + 2 * side].copy_from_slice(&line[128 - side..128 + w + side]);
+    }
+}
+
+/// A wide picture holds the usual one in its middle, dot for dot, and the game does not know.
+#[test]
+fn wide_holds_the_usual() {
+    let shots = |wide: bool, large: u8| {
+        let mut c = crate::md::Console::new(crate::console::counts(b"GM 00000008-00")).unwrap();
+        c.screen.wide = wide;
+        // Cells, maps, shifts and sprites at random.
+        let mut seed = 0x1234_5678u32;
+        let mut any = || { seed ^= seed << 13; seed ^= seed >> 17; seed ^= seed << 5; seed };
+        for k in VRAM..VRAM + 0x1_0000 { c.mem[k] = any() as u8; }
+        for k in 0..80 { c.vdp.sat[k * 8..k * 8 + 4].copy_from_slice(&[0, 128 + (k as u8) / 2, any() as u8 & 15, (k as u8 + 1) % 64]); }
+        for k in 0..64 { c.vdp.cram[k] = any() as u16 & 0xEEE; c.vdp.vsram[k] = any() as u16 & 0x3FF; }
+        let mut out = vec![];
+        for (planes, window, side) in [(0x01, 0, 0), (0x11, 0, 5), (0x03, 0x8A, 0x86), (0x00, 9, 0)] {
+            for (r, v) in [(0, 4), (1, 0x44), (2, 0x30), (3, 0x28), (4, 7), (5, 0x5C), (7, 3), (11, 7), (12, 0x80 | large), (13, 0x37), (16, planes), (17, side), (18, window)] { c.vdp.r[r] = v; }
+            c.play([0; 4], false); c.play([0; 4], false);
+            let s = c.screen.source();
+            let edge = (s.w - if large != 0 { 320 } else { 256 }) / 2;
+            out.push(((0..s.h).flat_map(|y| s.dots[y * s.stride + edge..][..s.w - 2 * edge].to_vec()).collect::<Vec<_>>(), c.vdp.flags));
+        }
+        out
+    };
+    for large in [0, 0x81 & 1] {
+        let (usual, wide) = (shots(false, large), shots(true, large));
+        // With columns of their own shift, the half column at the far left has a rule of its own on the console.
+        for (k, (a, b)) in usual.iter().zip(&wide).enumerate() {
+            let w = a.0.len() / 224;
+            assert!(a.1 == b.1 && a.0.chunks(w).zip(b.0.chunks(w)).all(|(a, b)| a[16..] == b[16..]), "{large} {k}");
+        }
+        assert!(usual.iter().all(|a| a.0.iter().collect::<std::collections::HashSet<_>>().len() > 30));
     }
 }
