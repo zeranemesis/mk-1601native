@@ -1,6 +1,6 @@
 //! The Z80 to x86-64. Its flags are those the host leaves in AH, but for the overflow and two bits nobody documented.
 //! Rare instructions are functions of Rust, called from the native code.
-use crate::{asm::*, jit::{Jit, MARKS}, md::{Md, ZRAM}};
+use crate::{asm::*, cart::Kind, jit::{Jit, MARKS}, md::{Md, ZRAM}};
 use std::mem::offset_of;
 
 /// Key: address, and this for a single instruction.
@@ -34,6 +34,10 @@ extern "win64" fn read_slow(m: &mut Md, at: u32) -> u32 { m.zread(at & 0xFFFF) a
 extern "win64" fn write_slow(m: &mut Md, at: u32, v: u32) { m.zwrite(at & 0xFFFF, v as u8); }
 extern "win64" fn changed(m: &mut Md, host: usize) { let at = host - m.mem.as_ptr() as usize; m.rewritten(at); }
 
+/// No port answers on the Mega Drive, but that of a game of the Master System.
+extern "win64" fn port_in(m: &mut Md, port: u32) -> u32 { if m.cart.kind == Kind::Master { m.master_in(port as u8) as u32 } else { 0xFF } }
+extern "win64" fn port_out(m: &mut Md, port: u32, v: u32) { if m.cart.kind == Kind::Master { m.master_out(port as u8, v as u8); } }
+extern "win64" fn port_flags(m: &mut Md, port: u32) -> u32 { let v = port_in(m, port); m.z.r[6] = m.z.r[6] & CF | signs(v as u8) | even(v as u8); v }
 fn signs(v: u8) -> u8 { v & (SF | 0x28) | if v == 0 { ZF } else { 0 } }
 fn even(v: u8) -> u8 { if v.count_ones() & 1 == 0 { PF } else { 0 } }
 impl Cpu {
@@ -115,9 +119,8 @@ extern "win64" fn block(m: &mut Md, op: u32) -> u32 {
             c.r[6] = c.r[6] & CF | r & SF | if r == 0 { ZF } else { 0 } | (a ^ v ^ r) & HF | NF | if bc != 1 { PF } else { 0 };
             bc != 1 && r != 0
         }
-        // No port answers on this console.
         k => {
-            if k == 2 { m.zwrite(hl as u32, 0xFF); }
+            if k == 2 { let v = port_in(m, bc as u32 & 0xFF); m.zwrite(hl as u32, v as u8); } else { let v = m.zread(hl as u32); port_out(m, bc as u32 & 0xFF, v as u32); }
             let b = (bc >> 8) as u8;
             let b = b.wrapping_sub(1);
             m.z.r[1] = b;
@@ -401,8 +404,8 @@ impl Tr<'_> {
             0xC3 => { self.settle(); self.link(n); return false; }
             0xC9 => { self.pop(); self.far(); return false; }
             0xCD => { self.call(n); return false; }
-            0xD3 => {}
-            0xDB => self.a.sti(1, A_, 0xFF),
+            0xD3 => { self.a.movi(RDX, n as u32); self.a.ld(1, R8, A_); self.ask(port_out as usize); self.wrote = true; }
+            0xDB => { self.a.movi(RDX, n as u32); self.ask(port_in as usize); self.a.st(1, A_, RAX); }
             0xD9 => for k in 0..3 { self.a.ld(2, RAX, At(RBX, REGS + k * 2)); self.a.ld(2, RDX, At(RBX, OTHER + k * 2)); self.a.st(2, At(RBX, REGS + k * 2), RDX); self.a.st(2, At(RBX, OTHER + k * 2), RAX); },
             0xE3 => { self.a.ld(2, RSI, SP_); self.read2(); let h = self.hl(); self.a.ld(2, RDI, h); self.a.st(2, h, RAX); self.a.ld(2, RSI, SP_); self.write2(); }
             0xE9 => { let h = self.hl(); self.a.ld(2, RAX, h); self.far(); return false; }
@@ -431,7 +434,8 @@ impl Tr<'_> {
         let op = self.i.op;
         match op {
             0x40..=0x7F => match op & 7 {
-                0 => if op != 0x70 { let r = self.r8(op >> 3 & 7, true); self.a.sti(1, r, 0xFF); },
+                0 => { self.a.ld(1, RDX, At(RBX, REGS)); self.ask(port_flags as usize); if op != 0x70 { let r = self.r8(op >> 3 & 7, true); self.a.st(1, r, RAX); } }
+                1 => { self.a.ld(1, RDX, At(RBX, REGS)); if op == 0x71 { self.a.movi(R8, 0); } else { let r = self.r8(op >> 3 & 7, true); self.a.ld(1, R8, r); } self.ask(port_out as usize); self.wrote = true; }
                 2 => { let r = self.r16(op >> 4); self.a.ld(2, R8, r); self.a.movi(RDX, (op & 8 == 0) as u32); self.own(adc16 as usize); }
                 3 => { let r = self.r16(op >> 4); self.number(RSI, 2); if op & 8 == 0 { self.a.ld(2, RDI, r); self.write2(); } else { self.read2(); self.a.st(2, r, RAX); } }
                 4 => { self.a.ld(1, RDX, A_); self.a.movi(RAX, 0); self.a.alu(SUB, 1, RAX, R(RDX)); self.a.st(1, A_, RAX); self.sums(true, 0); }

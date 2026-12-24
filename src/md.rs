@@ -1,6 +1,6 @@
 //! The Mega Drive around its processors: memory map, pads, and the clock that drives everything.
 //! The clock is that of the machine: 53693175 a second in America, 53203424 in Europe.
-use crate::{asm::Asm, cart::{self, Cart, Kind}, jit::{Jit, MARKS}, m68k, sound::{self, Level, Psg, Ym}, vdp::{Screen, Vdp}, z80};
+use crate::{asm::Asm, cart::{self, Cart, Kind}, ports::{self, Plug, Pointer, Talk}, jit::{Jit, MARKS}, m68k, sound::{self, Level, Psg, Ym}, vdp::{Screen, Vdp, SEEN}, z80};
 use std::alloc::{alloc_zeroed, dealloc, handle_alloc_error, Layout};
 
 // Places in `mem`; the memory of the 68000 comes first.
@@ -18,9 +18,9 @@ pub const RIGHT: u16 = 256; pub const LEFT: u16 = 512; pub const UP: u16 = 1024;
 #[derive(Clone, Copy)]
 pub struct Io {
     /// Pads: lines as written, their directions, how many times TH moved, and when it was last.
-    data: [u8; 3], way: [u8; 3], turns: [u8; 2], moved: [u64; 2],
+    pub data: [u8; 3], pub way: [u8; 3], turns: [u8; 2], moved: [u64; 2],
     /// The Z80: bit 0 when it is not held in reset, bit 1 when its bus was asked for.
-    zstate: u8, serial: [u8; 9],
+    zstate: u8, pub serial: [u8; 9],
     bank: u32, /** When its interrupt began. */ zint: u64,
     pub cart: cart::Regs,
 }
@@ -32,20 +32,25 @@ pub struct Md {
     /// Must follow `mem`: where code was translated from. Bit 0 for the 68000, 1 for the Z80.
     pub marks: [u8; MARKS],
     pub cpu: m68k::Cpu, pub z: z80::Cpu, pub io: Io, pub vdp: Vdp, pub ym: Ym, pub psg: Psg, pub svp: crate::svp::Svp,
+    /** New parts go last: older states stop before them. */ pub talk: Talk,
     // Below: nothing that a saved state holds.
-    pub map: m68k::Map, zmap: z80::Map,
+    pub map: m68k::Map, pub zmap: z80::Map,
     pub rom: Vec<u8>, pub cart: Cart, /** Bit 7: not Japan, bit 6: Europe. */ region: u8,
-    jit: Jit, zjit: Jit, bus: m68k::Bus, zbus: z80::Bus,
+    jit: Jit, pub zjit: Jit, bus: m68k::Bus, zbus: z80::Bus,
     pub pcm: Vec<[i16; 2]>, level: Level, /** Sound as the console filters it. */ pub soft: bool, pub plain: bool,
-    pub screen: Screen, /** Both pads. */ pub keys: [u16; 2], /** With six buttons. */ pub six: bool,
+    pub screen: Screen, /** Four pads. */ pub keys: [u16; 4], /** With six buttons. */ pub six: bool,
+    /// What is plugged besides them, where, and the pointer of the PC. The game knows the adapter for four pads; has two plugs of its own.
+    pub plug: Plug, pub at: usize, pub pointer: Pointer, pub taps: bool, pub in_cart: bool, pub sight: (u32, i32, bool),
     /// Clocks of the machine for one of the 68000: 7, or less to make it faster.
     pub turn: u32,
     /// The ROM never changes below this address.
-    fixed: u32, odd: bool, /** Level of an interrupt just allowed: one more instruction first. */ pub hold: u8, in_z: bool,
+    fixed: u32, odd: bool, /** Level of an interrupt just allowed: one more instruction first. */ pub hold: u8, pub in_z: bool,
     /// One instruction at a time, always: slower, to check the blocks against.
     pub step: bool,
     /** Last error of the program: vector and address. */ pub fault: (u32, u32, u32),
     pub ahead: usize,
+    /// Cheat codes, and the bytes of the ROM they replaced.
+    pub codes: crate::cheats::Cheats, pub kept: Vec<(usize, u8)>, /** Of the header and the size: tells the games apart. */ pub game: u32,
     /// Where in the native code the last slow read came from.
     pub from: usize,
 }
@@ -76,6 +81,8 @@ impl Console {
         rom.truncate(32 << 20);
         let cart = Cart::new(&rom);
         let region = region(&rom);
+        let sight = ports::sight(&rom);
+        let (taps, in_cart, at) = (ports::four(&rom), ports::in_cart(&rom), ports::port(&rom));
         // Whole pages; what is missing reads as nothing.
         let full = rom.len().next_multiple_of(0x1_0000) + match cart.kind { Kind::Folded => 0x10_0000, Kind::Menu => 0x1_0000, _ => 0 };
         if cart.kind == Kind::Menu { for _ in 0..8 { rom.extend_from_within(0x7_E000..0x8_0000); } }
@@ -92,6 +99,9 @@ impl Console {
             (&raw mut (*p).zjit).write(zjit);
             (&raw mut (*p).bus).write(bus);
             (&raw mut (*p).zbus).write(zbus);
+            (&raw mut (*p).codes).write(Default::default());
+            (&raw mut (*p).kept).write(vec![]);
+            (&raw mut (*p).game).write(crate::console::sum(&rom[..0x200]) ^ rom.len() as u32);
             (&raw mut (*p).rom).write(rom);
             (&raw mut (*p).cart).write(cart);
             (&raw mut (*p).region).write(region);
@@ -100,6 +110,9 @@ impl Console {
             (&raw mut (*p).soft).write(true);
             (&raw mut (*p).screen).write(Screen::new());
             (&raw mut (*p).six).write(true);
+            (&raw mut (*p).plug).write(Plug::Pads);
+            (&raw mut (*p).at).write(at);
+            ((*p).taps, (*p).in_cart, (*p).sight) = (taps, in_cart, sight);
             (&raw mut (*p).turn).write(7);
             let mut c = Console(p);
             c.mem[KEPT..VRAM].fill(0xFF);
@@ -126,6 +139,7 @@ impl Md {
         self.cpu = m68k::Cpu::default();
         self.z = z80::Cpu { w: [0, 0, 0xFFFF], ..Default::default() };
         self.io = unsafe { std::mem::zeroed() };
+        self.talk = unsafe { std::mem::zeroed() };
         self.vdp.reset(if self.region & 0x40 != 0 { 313 } else { 262 });
         self.ym.reset(0);
         self.psg.reset();
@@ -143,11 +157,14 @@ impl Md {
         self.marks.fill(0);
         self.explore();
         self.go(start);
+        if self.cart.kind == Kind::Master { self.master_reset(); }
     }
     /// 0: the one the game asks for; America, Japan, Europe. Another one than before turns the console off and on.
     pub fn place(&mut self, which: u8) { let r = match which { 1 => 0x80, 2 => 0, 3 => 0xC0, _ => region(&self.rom) }; if self.region != r { self.region = r; self.reset(); } }
     pub fn europe(&self) -> bool { self.vdp.lines == 313 }
-    pub fn speed(&mut self, turn: u32) { if self.turn != turn { self.turn = turn; self.jit.flush(); for m in &mut self.marks { *m &= !1; } self.explore(); } }
+    pub fn speed(&mut self, turn: u32) { if self.turn != turn { self.turn = turn; self.again(); } }
+    /// Everything of the 68000 is translated again.
+    pub fn again(&mut self) { self.jit.flush(); for m in &mut self.marks { *m &= !1; } self.explore(); }
 
     // ---- Memory map ----
     pub fn remap(&mut self) {
@@ -164,7 +181,7 @@ impl Md {
         let banked = self.cart.kind.banked();
         self.map.wr = [0; 256];
         self.map.rd = [0; 256];
-        let chips = |at: u32| self.cart.serial.is_some_and(|s| s.touches(at)) || self.cart.locks.iter().any(|l| l.0 >> 16 == at) || self.cart.kind == Kind::Echo && at == 0x40;
+        let chips = |at: u32| self.cart.serial.is_some_and(|s| s.touches(at)) || self.cart.locks.iter().any(|l| l.0 >> 16 == at) || matches!(self.cart.kind, Kind::Echo | Kind::Less) && at == 0x40 || self.in_cart && matches!(at, 0x38 | 0x3F);
         for p in 0..0xA0u32 {
             if ram.contains(&p) { self.map.rd[p as usize] = host + KEPT; if c.on & 2 == 0 { self.map.wr[p as usize] = host + KEPT; } continue; }
             if chips(p) { continue; }
@@ -182,6 +199,7 @@ impl Md {
             let h = if p < 0x40 { (host + ZRAM + ((p & 0x1F) << 8)).wrapping_sub(p << 8) } else { 0 };
             (self.zmap.rd[p], self.zmap.wr[p]) = (h, h);
         }
+        if self.cart.kind == Kind::Master { self.slots(); return; }
         self.zwindow();
     }
     /// The upper half of the memory of the Z80 shows 32K of that of the 68000.
@@ -254,7 +272,7 @@ impl Md {
                 0 => self.region | 0x20,
                 k @ 1..=3 => self.pad(k as usize - 1),
                 k @ 4..=6 => self.io.way[k as usize - 4],
-                k => self.io.serial[k as usize - 7],
+                k => { let v = self.io.serial[k as usize - 7]; if k == 8 { self.io.serial[2] &= !2; } v }
             },
             0x5000..=0x500F if self.cart.kind == Kind::Drawing => self.svp_read(at),
             0x3000..=0x30FF if self.cart.kind == Kind::Turned => {
@@ -275,6 +293,7 @@ impl Md {
                     let th = |io: &Io| (io.data[n] | !io.way[n]) & 64;
                     let old = th(&self.io);
                     if k < 4 { self.io.data[n] = v; } else { self.io.way[n] = v; }
+                    self.told(n);
                     if n < 2 && th(&self.io) != old {
                         // A millisecond and a half without a move: from the start.
                         if self.cpu.cyc > self.io.moved[n] + 80_000 { self.io.turns[n] = 0; }
@@ -282,7 +301,7 @@ impl Md {
                         if old != 0 { self.io.turns[n] = self.io.turns[n] + 1 & 7; }
                     }
                 }
-                k => self.io.serial[k as usize - 7] = v,
+                k => { self.io.serial[k as usize - 7] = v; if k == 7 && self.cart.kind == Kind::Heart { self.heart_told(v); } }
             },
             0x1100..=0x11FF => if at & 1 == 0 { self.zsync(); self.io.zstate = self.io.zstate & 1 | (v & 1) << 1; },
             0x1200..=0x12FF => if at & 1 == 0 {
@@ -297,6 +316,7 @@ impl Md {
                 }
             },
             0x5000..=0x500F if self.cart.kind == Kind::Drawing => self.svp_write(at, v),
+            0x3000..=0x30FF if self.cart.kind == Kind::Written => self.turn_rom((at & 62) as u8),
             0x3000..=0x30FF => self.cart_register(at, v),
             _ => {}
         }
@@ -304,12 +324,20 @@ impl Md {
     fn pad(&mut self, n: usize) -> u8 {
         let (data, way) = (self.io.data[n], self.io.way[n]);
         if n == 2 { return data & way | !way & 0x7F; }
-        let k = self.keys[n];
+        if self.plug != Plug::Pads { if let Some(v) = self.device(n) { return v; } }
+        let v = self.buttons(n, n);
+        data & (way | 0x80) | v & !way & 0x7F
+    }
+    /// Pad `k` as it answers through port `n`.
+    pub fn buttons(&mut self, k: usize, n: usize) -> u8 {
+        let high = (self.io.data[n] | !self.io.way[n]) & 64 != 0;
+        if self.cpu.cyc > self.io.moved[n] + 80_000 { self.io.turns[n] = 0; }
+        self.held_by(k, high, if self.six { self.io.turns[n] } else { 0 }) | if high { 64 } else { 0 }
+    }
+    pub fn held_by(&self, k: usize, high: bool, turn: u8) -> u8 {
+        let k = self.keys[k];
         // Pressed is zero.
         let on = |b: u16, bit: u8| if k & b != 0 { bit } else { 0 };
-        let high = (data | !way) & 64 != 0;
-        if self.cpu.cyc > self.io.moved[n] + 80_000 { self.io.turns[n] = 0; }
-        let turn = if self.six { self.io.turns[n] } else { 0 };
         let cross = on(UP, 1) | on(DOWN, 2) | on(LEFT, 4) | on(RIGHT, 8);
         let v = match (high, turn) {
             (true, 3) => on(Z, 1) | on(Y, 2) | on(X, 4) | on(MODE, 8) | on(B, 16) | on(C, 32),
@@ -318,8 +346,7 @@ impl Md {
             (false, 4) => on(A, 16) | on(START, 32),
             _ => cross & 3 | 12 | on(A, 16) | on(START, 32),
         };
-        let v = !v & 0x3F | if high { 64 } else { 0 };
-        data & (way | 0x80) | v & !way & 0x7F
+        !v & 0x3F
     }
 
     // ---- Z80 ----
@@ -335,6 +362,7 @@ impl Md {
         }
     }
     pub fn zwrite(&mut self, at: u32, v: u8) {
+        if self.cart.kind == Kind::Master { return self.master_write(at, v); }
         match at {
             0..0x4000 => { let at = ZRAM + (at as usize & 0x1FFF); self.mem[at] = v; self.rewritten(at); }
             0x4000..0x6000 => { self.sound(); let now = self.now(); if at & 1 == 0 { self.ym.select(at as usize >> 1 & 1, v); } else { self.ym.write(now, v); } }
@@ -377,12 +405,17 @@ impl Md {
     /// Everything due by now, then the time of what comes next.
     fn events(&mut self) {
         while self.vdp.ev_at <= self.cpu.cyc {
-            if self.vdp.phase == 1 {
+            if self.vdp.phase == 2 {
+                // It can be read a little before it interrupts: Marvel Land waits for it so, or stays in its pause.
+                self.vdp.phase = 1;
+                self.vdp.vint |= 1;
+                self.vdp.ev_at += SEEN;
+            } else if self.vdp.phase == 1 {
                 self.vdp.phase = 0;
-                self.vdp.vint = 1;
+                self.vdp.vint = 3;
                 self.io.zint = self.vdp.ev_at;
                 self.vdp.ev_at = self.vdp.line_at + LINE;
-            } else { self.next_line(); if self.cart.kind == Kind::Drawing { self.svp_run(800); } }
+            } else { self.next_line(); self.seen_by_gun(); match self.cart.kind { Kind::Drawing => self.svp_run(800), Kind::Heart => self.heart_line(), _ => {} } }
         }
         if self.cpu.next != 0 { self.cpu.next = self.vdp.ev_at; }
     }
@@ -440,9 +473,10 @@ pub fn place(p: u32, cart: &Cart, banks: &[u8; 8], pages: usize) -> Option<usize
     if (cart.moved.0..cart.moved.2).contains(&p) { return Some((p - cart.moved.0 + cart.moved.1) as usize); }
     let p = p as usize;
     match cart.kind {
-        Kind::Turned => return (p < 0x40).then(|| (p + banks[0] as usize) % pages),
+        Kind::Turned | Kind::Written => return (p < 0x40).then(|| (p + banks[0] as usize) % pages),
         Kind::Folded => return (p < 0x40).then(|| if banks[0] != 0 && p < 16 { pages - 16 + p } else { p % (pages - 16) }),
         Kind::Mixer if p & !1 == 0x60 => return Some(8 + (banks[0] as usize >> ((1 - (p & 1)) * 3) & 7)),
+        Kind::Cells => return (p < 0x40).then(|| (p | banks[0] as usize) % pages),
         Kind::Twice if banks[0] != 0 && (0x20..0x3C).contains(&p) => return Some(p - 0x20),
         Kind::Menu => return (p < 0x40).then(|| if banks[0] == 0 { pages - 1 } else { ((banks[0] as usize - 1) * 2 + p) % (pages - 1) }),
         _ => {}
@@ -457,6 +491,7 @@ pub fn place(p: u32, cart: &Cart, banks: &[u8; 8], pages: usize) -> Option<usize
 /// What is due, then native code until the next event.
 /// Raw pointers throughout: the native code changes the machine behind the compiler's back.
 unsafe fn run(m: *mut Md, out: &mut Vec<u32>) {
+    if (*m).cart.kind == Kind::Master { return Md::master_line(m); }
     let f = (*m).vdp.frame;
     (*m).cpu.next = 1;
     (*m).events();
@@ -478,7 +513,7 @@ unsafe fn run(m: *mut Md, out: &mut Vec<u32>) {
     let level = if held != 0 { held } else { (*m).vdp.level() };
     if level > (*m).cpu.sr & 7 {
         // The picture does not know which level the processor answers: its highest one is served. Fatal Rewind needs it.
-        if (*m).vdp.level() == 6 { (*m).vdp.vint = 0; } else { (*m).vdp.hint = 0; }
+        if (*m).vdp.level() == 6 { (*m).vdp.vint = 0; } else if (*m).vdp.level() == 4 { (*m).vdp.hint = 0; } else { (*m).vdp.r[31] = 0; }
         (*m).hold = 0;
         (*m).cpu.stopped = 0;
         (*m).cpu.cyc += 44 * (*m).turn as u64;
@@ -497,8 +532,9 @@ unsafe fn run(m: *mut Md, out: &mut Vec<u32>) {
     }
 }
 /// The Z80 until a moment, if it may run.
-unsafe fn run_z(m: *mut Md, to: u64) {
-    if (*m).io.zstate != 1 { (*m).z.cyc = (*m).z.cyc.max(to); return; }
+pub unsafe fn run_z(m: *mut Md, to: u64) {
+    let master = (*m).cart.kind == Kind::Master;
+    if (*m).io.zstate != 1 && !master { (*m).z.cyc = (*m).z.cyc.max(to); return; }
     let go = move |key: u32| {
         let mem = &raw mut (*m).mem as *mut u8;
         let mut odd = false;
@@ -507,14 +543,16 @@ unsafe fn run_z(m: *mut Md, to: u64) {
             let code = |at: u16| { let p = (*m).zmap.rd[at as usize >> 8]; if p != 0 { *(p.wrapping_add(at as usize) as *const u8) } else { 0xFF } };
             let len = z80::translate((*m).zbus, j, a, key, &code);
             let at = key as usize & 0xFFFF;
-            if at < 0x4000 { let at = ZRAM + (at & 0x1FFF); (Some(at as u32), len.min((ZRAM + 0x2000 - at) as u32)) } else { odd = true; (None, len) }
+            if master && at < 0x8000 { (None, len) }
+            else if master && at >= 0xC000 || at < 0x4000 { let at = ZRAM + (at & 0x1FFF); (Some(at as u32), len.min((ZRAM + 0x2000 - at) as u32)) } else { odd = true; (None, len) }
         });
         if odd { (*m).zjit.drop_key(key); }
     };
     while (*m).z.cyc < to {
+        if std::mem::take(&mut (*m).talk.master.turned) != 0 { (*m).zjit.flush(); }
+        // The interrupt lasts one line; that of the Master System, until the game reads why.
+        let (from, end) = if !master { ((*m).io.zint, (*m).io.zint + LINE) } else if (*m).asked() { (0, u64::MAX) } else { (u64::MAX, u64::MAX) };
         let z = &mut (*m).z;
-        // The interrupt lasts one line.
-        let (from, end) = ((*m).io.zint, (*m).io.zint + LINE);
         z.next = if z.cyc < from { to.min(from) } else if z.cyc < end { to.min(end) } else { to };
         if z.cyc >= from && z.cyc < end && z.iff != 0 && z.ei == 0 {
             (z.iff, z.kept, z.halt) = (0, 0, 0);
@@ -533,5 +571,25 @@ unsafe fn run_z(m: *mut Md, to: u64) {
         if z.ei != 0 { z.ei = 0; go(key | z80::STEP); continue; }
         go(key);
         if (*m).z.cyc == before && (*m).z.next > before { go((*m).z.key | z80::STEP); }
+    }
+}
+
+/// Marvel Land waits for the end of the picture while the interrupt that clears it is on: it must be seen, wherever the loop is then.
+#[test]
+fn the_end_of_the_picture_is_seen() {
+    for wait in 0..8 {
+        let mut rom = vec![0u8; 0x1_0000];
+        rom[..8].copy_from_slice(&[0, 0xFF, 0x80, 0, 0, 0, 2, 0]);
+        rom[0x78..0x7C].copy_from_slice(&[0, 0, 3, 0]);
+        // Interrupt on; loop: read the state, again while the bit is off, else count one.
+        let code = [0x33FCu16, 0x8164, 0x00C0, 0x0004, 0x46FC, 0x2000, 0x3039, 0x00C0, 0x0004, 0x4A00, 0x6AF6, 0x5279, 0x00FF, 0x0000, 0x60EE];
+        for (k, w) in code.iter().enumerate() { rom[0x200 + k * 2..][..2].copy_from_slice(&w.to_be_bytes()); }
+        for k in 0..wait { rom[0x300 + k * 2..][..2].copy_from_slice(&[0x4E, 0x71]); }
+        rom[0x300 + wait * 2..][..2].copy_from_slice(&[0x4E, 0x73]);
+        let mut c = Console::new(rom).unwrap();
+        for _ in 0..20 { c.play([0; 4], false); }
+        // The loop lasts two cycles more than the wait: a picture may be missed, not most of them.
+        let seen = c.read16(0xFF_0000);
+        assert!(seen >= 16, "{wait}: {seen}");
     }
 }

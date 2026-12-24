@@ -1,5 +1,5 @@
 //! Minimal Win32 front end: no dependency, and nothing written to the disk but settings, saved games and states.
-use crate::{console::{Console, Look, Rewind}, filter::{Filter, Source}, lang::{self, say, tr}, mods, net::{self, Ra}, ui::{self, Choice, Config, Game, Input, Launcher, Order, Pause, Screen}, zip::{Entry, Library}};
+use crate::{cheats::Cheats, console::{Console, Look, Rewind}, filter::{Filter, Source}, lang::{self, say, tr}, mods, net::{self, Ra}, ui::{self, Choice, Config, Game, Input, Launcher, Order, Pause, Screen}, zip::{Entry, Library}};
 use std::{sync::mpsc::{channel, Receiver}, ffi::c_void, io::Write as _, mem::size_of, path::{Path, PathBuf}, ptr::null, time::{Duration, Instant}};
 
 const RATE: u32 = 48000;
@@ -35,6 +35,12 @@ extern "system" {
     fn ReleaseDC(h: Ptr, dc: Ptr) -> i32;
     fn GetAsyncKeyState(k: i32) -> i16;
     fn GetForegroundWindow() -> Ptr;
+    fn GetCursorPos(p: *mut [i32; 2]) -> i32;
+    fn SetCursorPos(x: i32, y: i32) -> i32;
+    fn ScreenToClient(h: Ptr, p: *mut [i32; 2]) -> i32;
+    fn ClientToScreen(h: Ptr, p: *mut [i32; 2]) -> i32;
+    fn ShowCursor(on: i32) -> i32;
+    fn SetClassLongPtrW(h: Ptr, i: i32, v: Ptr) -> usize;
     fn LoadCursorW(i: Ptr, n: Ptr) -> Ptr;
     fn SetProcessDPIAware() -> i32;
     fn MessageBoxW(h: Ptr, text: *const u16, title: *const u16, kind: u32) -> i32;
@@ -110,26 +116,26 @@ struct PadState { packet: u32, buttons: u16, triggers: [u8; 2], lx: i16, ly: i16
 #[repr(C)]
 #[derive(Default)]
 struct Stick { size: u32, flags: u32, x: u32, y: u32, z: u32, r: u32, u: u32, v: u32, buttons: u32, number: u32, hat: u32, spare: [u32; 2] }
+use crate::ports::{Plug, Pointer};
 use crate::md::{A, B, C, X, Y, Z, START, MODE, RIGHT, LEFT, UP, DOWN};
 type ReadPad = unsafe extern "system" fn(u32, *mut PadState) -> u32;
-/// Two pads at most, the first ones that answer: Xbox-compatible ones, looked up at run time so that the program starts
+/// Four pads at most, the first ones that answer: Xbox-compatible ones, looked up at run time so that the program starts
 /// without the DLL, or else any other kind. `now`, `pull`: buttons of each, triggers of either.
 /// shortcut: an Xbox pad and one of another kind do not work together, as Windows shows the first ones twice; tell them apart if someone needs both.
-struct Pad { read: Option<ReadPad>, wait: [u32; 8], now: [u16; 2], pull: [bool; 2] }
+struct Pad { read: Option<ReadPad>, wait: [u32; 8], now: [u16; 4], /** How many answer. */ count: usize, pull: [bool; 2] }
 
 impl Pad {
     unsafe fn open() -> Pad {
         let m = LoadLibraryA(b"xinput9_1_0.dll\0".as_ptr());
         let f = if m.is_null() { null() } else { GetProcAddress(m, b"XInputGetState\0".as_ptr()) };
-        Pad { read: if f.is_null() { None } else { Some(std::mem::transmute::<Ptr, ReadPad>(f)) }, wait: [0; 8], now: [0; 2], pull: [false; 2] }
+        Pad { read: if f.is_null() { None } else { Some(std::mem::transmute::<Ptr, ReadPad>(f)) }, wait: [0; 8], now: [0; 4], count: 0, pull: [false; 2] }
     }
     /// Once for each picture.
     unsafe fn poll(&mut self) {
-        (self.now, self.pull) = ([0; 2], [false; 2]);
+        (self.now, self.pull, self.count) = ([0; 4], [false; 2], 0);
         let to = |list: &[(u32, u16)], down: u32| list.iter().fold(0, |s, &(bit, b)| if down & bit != 0 { s | b } else { s });
-        let mut found = 0;
         for id in 0..8 {
-            if found == 2 || id == 4 && found > 0 { return; }
+            if self.count == 4 || id == 4 && self.count > 0 { return; }
             // Asking for an absent pad is slow: retry every two seconds.
             if self.wait[id] > 0 { self.wait[id] -= 1; continue; }
             let (now, pull) = if id < 4 {
@@ -146,9 +152,9 @@ impl Pad {
                 let hat = if s.hat > 35900 { 0 } else { [UP, UP | RIGHT, RIGHT, RIGHT | DOWN, DOWN, DOWN | LEFT, LEFT, LEFT | UP][(s.hat as usize + 2250) / 4500 % 8] };
                 (to(&[(1, A), (2, B), (4, C), (8, Y), (16, X), (32, Z), (256, MODE), (512, START)], s.buttons) | hat | axis(s.x, LEFT, RIGHT) | axis(s.y, UP, DOWN), [s.buttons & 64 != 0, s.buttons & 128 != 0])
             };
-            self.now[found] = now;
+            self.now[self.count] = now;
             for k in 0..2 { self.pull[k] |= pull[k]; }
-            found += 1;
+            self.count += 1;
         }
     }
 }
@@ -271,6 +277,7 @@ impl Mixer {
 
 struct Window { hwnd: Ptr, dib: Dib, filter: Filter, kind: u8, sound: Sound, mixer: Mixer, /** Small sounds of the program, over the game. */ voice: Vec<[i16; 2]>,
     pad: Pad, due: Instant, full: bool, place: [i32; 4], input: Input, held: u16, repeat: u32, keys: ui::Keys,
+    /** The pointer: hidden, a gun, and parts of a dot it moved. */ hidden: bool, gun: bool, rest: [f32; 2],
     /// Message shown over the picture, and for how many more.
     note: (String, u32),
     /// A state being saved or loaded.
@@ -286,7 +293,7 @@ impl Window {
         RegisterClassW(&WndClass { style: 3, proc, cls: 0, wnd: 0, inst: null(), icon: null(), cursor: LoadCursorW(null(), 32512 as Ptr), brush: null(), menu: null(), name: class.as_ptr() });
         let hwnd = CreateWindowExW(0, class.as_ptr(), name.as_ptr(), 0x10CF_0000, 100, 100, 1296, 759, null(), null(), null(), null());
         assert!(!hwnd.is_null(), "fenetre refusee par Windows");
-        Window { hwnd, dib, filter: Filter::default(), kind: 0, sound: Sound::open(), mixer: Mixer::new(false), voice: vec![], pad: Pad::open(), due: Instant::now(), full: false, place: [0; 4], input: Input::default(), held: 0, repeat: 0, keys: [0; 12], note: (String::new(), 0), effect: None, ra: Ra::start() }
+        Window { hwnd, dib, filter: Filter::default(), kind: 0, sound: Sound::open(), mixer: Mixer::new(false), voice: vec![], pad: Pad::open(), due: Instant::now(), full: false, place: [0; 4], input: Input::default(), held: 0, repeat: 0, keys: [0; 12], hidden: false, gun: false, rest: [0.0; 2], note: (String::new(), 0), effect: None, ra: Ra::start() }
     }
 
     /// Reads messages into `input`; false once the window is closed.
@@ -328,19 +335,49 @@ impl Window {
     fn say(&mut self, t: &str) { self.note = (t.into(), 150); }
 
     unsafe fn front(&self) -> bool { GetForegroundWindow() == self.hwnd }
-    /// Buttons of both players, from the pads and the keyboard.
-    unsafe fn buttons(&mut self, second: bool) -> [u16; 2] {
-        if !self.front() { return [0; 2]; }
+    /// Buttons of all players, from the pads and the keyboard.
+    unsafe fn buttons(&mut self, player: u8) -> [u16; 4] {
+        if !self.front() { return [0; 4]; }
         let mut all = self.pad.now;
-        for (i, &k) in self.keys.iter().enumerate() { if GetAsyncKeyState(k as i32) < 0 { all[second as usize] |= 1 << i; } }
+        for (i, &k) in self.keys.iter().enumerate() { if GetAsyncKeyState(k as i32) < 0 { all[player as usize] |= 1 << i; } }
         // Opposite directions at once crash some games.
         for b in &mut all { for both in [UP | DOWN, LEFT | RIGHT] { if *b & both == both { *b &= !both; } } }
         all
     }
 
+    /// The mouse of the PC as one of the console, kept in the middle of the window, or as a gun on the picture.
+    /// `plug`: what it stands for; anything else gives it back to Windows.
+    unsafe fn pointer(&mut self, plug: Plug, dots: &Source) -> Pointer {
+        let hide = plug == Plug::Mouse && self.front();
+        let new = hide != self.hidden;
+        if new { self.hidden = hide; ShowCursor(!hide as i32); }
+        let gun = matches!(plug, Plug::Menacer | Plug::Justifier);
+        if gun != self.gun { self.gun = gun; SetClassLongPtrW(self.hwnd, -12, LoadCursorW(null(), if gun { 32515 } else { 32512 } as Ptr)); }
+        if !self.front() || !hide && !gun { return Pointer::default(); }
+        let (mut p, mut rc) = ([0; 2], [0; 4]);
+        GetCursorPos(&mut p);
+        GetClientRect(self.hwnd, &mut rc);
+        let (x, y, w, h) = fit(rc[2], rc[3], shape(dots));
+        if w <= 0 || h <= 0 { return Pointer::default(); }
+        let buttons = [1, 2, 4].iter().enumerate().fold(0, |b, (i, &k)| if GetAsyncKeyState(k) < 0 { b | 1 << i } else { b });
+        if gun {
+            ScreenToClient(self.hwnd, &mut p);
+            let on = ((p[0] - x) * dots.w as i32 / w, (p[1] - y) * dots.h as i32 / h);
+            let inside = p[0] >= x && p[1] >= y && p[0] < x + w && p[1] < y + h;
+            return Pointer { buttons, on: inside.then_some(on), ..Pointer::default() };
+        }
+        let mut middle = [rc[2] / 2, rc[3] / 2];
+        ClientToScreen(self.hwnd, &mut middle);
+        SetCursorPos(middle[0], middle[1]);
+        if new { self.rest = [0.0; 2]; return Pointer::default(); }
+        // As far on the picture as on the desk of Windows; what is less than a dot waits.
+        let by = [0, 1].map(|k| { let v = self.rest[k] + (p[k] - middle[k]) as f32 * dots.h as f32 / h as f32; self.rest[k] = v.fract(); v as i32 });
+        Pointer { by: (by[0], by[1]), buttons, on: None }
+    }
+
     /// The pad drives the menus too, repeating while a direction is held.
     unsafe fn pad_input(&mut self) {
-        let b = if self.front() { self.pad.now[0] | self.pad.now[1] } else { 0 };
+        let b = if self.front() { self.pad.now.iter().fold(0, |a, b| a | b) } else { 0 };
         self.repeat = if b != 0 && b == self.held { self.repeat + 1 } else { 0 };
         let new = b & !self.held | if self.repeat > 20 && self.repeat % 4 == 0 { b & (UP | DOWN | LEFT | RIGHT) } else { 0 };
         self.held = b;
@@ -447,7 +484,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
                 // Its picture is only known once it is played: then back to the state.
                 let mut now = vec![];
                 c.put(&mut now);
-                c.play([0; 2], false);
+                c.play([0; 4], false);
                 w.effect = Some(ui::Effect::loaded(slot, before, w.shot(&c.screen.source())));
                 c.take(&now);
                 w.voice = ui::chime(false, RATE);
@@ -460,17 +497,20 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
     };
     let look = |cfg: &Config| Look { tint: cfg.tint, all: cfg.all, soft: cfg.soft, six: cfg.six, turn: ui::CPU[cfg.cpu as usize].1 };
     let mut looks = look(cfg);
+    let device = crate::ports::device(&c.rom);
+    if let Ok(t) = std::fs::read_to_string(save_path(id, "codes")) { c.cheat(Cheats::read(&t)); }
     let period = period(c);
     w.mixer = Mixer::new(c.europe());
     c.look(&looks);
     w.effect = None;
     w.ra.open(cfg, e);
+    if !cfg.mouse && device != Plug::Pads { w.say(tr(if device == Plug::Mouse { "JEU A LA SOURIS: VOIR REGLAGES" } else { "JEU AU PISTOLET: VOIR REGLAGES" })); }
     if resume { load(w, c, slot); }
     let mut pause: Option<Pause> = None;
     let mut screen: Box<Screen> = vec![0; ui::W * ui::H].into_boxed_slice().try_into().unwrap();
     let (mut tick, mut combo) = (0u32, false);
     // Buttons still down since a menu: not for the game until they are released.
-    let mut stale = [0xFFFF; 2];
+    let mut stale = [0xFFFF; 4];
     w.due = Instant::now();
     let open = loop {
         if !w.poll(cfg) { break false; }
@@ -479,7 +519,8 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         if tick % 300 == 0 && !battery.keep(c) { w.say(tr("SAUVEGARDE IMPOSSIBLE")); }
         if let Some(t) = w.ra.poll(cfg, Some(e)) { w.say(&t); }
         if let Some(p) = &mut pause {
-            stale = [0xFFFF; 2];
+            stale = [0xFFFF; 4];
+            w.pointer(Plug::Pads, &c.screen.source());
             w.pad_input();
             let choice = p.update(&w.input, cfg, &w.ra.book);
             if let Some(b) = p.badge(&w.ra.book).map(String::from) { w.ra.badge(&b); }
@@ -492,6 +533,11 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             w.hush(cfg.volume);
             w.wait(TICK);
             w.kind = cfg.filter;
+            if p.codes != c.codes {
+                c.cheat(p.codes.clone());
+                w.ra.book.restart();
+                if write_whole(&save_path(id, "codes"), c.codes.write().as_bytes()).is_err() { w.say(tr("CODES NON ENREGISTRES")); }
+            }
             match choice {
                 Choice::Stay => {}
                 Choice::Resume => pause = None,
@@ -515,16 +561,20 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             continue;
         }
         let b = w.buttons(cfg.second);
-        for k in 0..2 { stale[k] &= b[k]; }
+        for k in 0..4 { stale[k] &= b[k]; }
         // Backspace or the left trigger goes back in time, Tab or the right one runs faster.
         let front = w.front();
         let held = |k: u16, pull: bool| front && (pull || free(k) && GetAsyncKeyState(k as i32) < 0);
         let (back, fast) = (held(0x08, w.pad.pull[0]), held(0x09, w.pad.pull[1]));
         // Escape, or Mode and Start together on a pad.
         let both = w.pad.now.iter().any(|p| p & (MODE | START) == MODE | START);
-        if w.input.back || both && !combo { w.held = w.pad.now[0] | w.pad.now[1]; w.effect = None; pause = Some(Pause::new(from_launcher, slots(id), slot)); }
+        if w.input.back || both && !combo { w.held = w.pad.now.iter().fold(0, |a, b| a | b); w.effect = None; pause = Some(Pause::new(from_launcher, slots(id), slot, c.codes.clone())); }
         combo = both;
-        let keys = [b[0] & !stale[0], b[1] & !stale[1]];
+        let keys = std::array::from_fn(|k| b[k] & !stale[k]);
+        // The adapter for four stays once someone needed it: a game looks for it when it starts.
+        let plug = if cfg.mouse && device != Plug::Pads { device } else if w.pad.count > 2 || cfg.second > 1 || c.plug == Plug::Four { Plug::Four } else { Plug::Pads };
+        let p = w.pointer(plug, &c.screen.source());
+        c.point(plug, p);
         // Three times faster than it was played.
         if back { if tick % 2 == 0 { past.back(c); w.ra.book.restart(); } w.note = ("<<".into(), 2); } else if fast { w.note = (">>".into(), 2); }
         let times = if fast && !back { ui::FAST[cfg.fast as usize] } else { 1 };
@@ -535,7 +585,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             count += 1;
             // Going back plays again what was played: nothing to win there.
             if back { continue; }
-            if w.ra.frame(c, cfg) { w.voice = ui::chime(true, RATE); write_config(cfg); }
+            if c.codes.active() == 0 && w.ra.frame(c, cfg) { w.voice = ui::chime(true, RATE); write_config(cfg); }
             if count % Rewind::EVERY == 0 { past.push(c); }
         }
         if !fast && !back { w.hear(&c.pcm, cfg.volume); }
@@ -551,6 +601,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         w.wait(if fast || queue == 0 { period } else if queue > 4 { period + period / 200 } else if queue < 3 { period - period / 200 } else { period });
     };
     w.effect = None;
+    w.pointer(Plug::Pads, &c.screen.source());
     w.voice.clear();
     w.ra.close();
     // The second call waits for the first, and tries again if it failed.
@@ -642,7 +693,7 @@ pub fn launcher(dir: Option<&Path>) {
             }
             let tick = l.still;
             let shown = match &mut preview {
-                Some((_, Ok(c))) => { c.play([if tick % 128 < 4 && tick > 200 && !resumed { START } else { 0 }, 0], false); Ok(c.screen.source()) }
+                Some((_, Ok(c))) => { c.play([if tick % 128 < 4 && tick > 200 && !resumed { START } else { 0 }, 0, 0, 0], false); Ok(c.screen.source()) }
                 Some((_, Err(why))) => Err(why.as_str()),
                 None => Err("..."),
             };

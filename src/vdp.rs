@@ -22,25 +22,29 @@ pub const H: usize = 240;
 const SHOWN: u64 = 840;
 /// And to the interrupt, on the line after the last one.
 pub const ALARM: u64 = 788;
+/// How long before it the end of the picture can already be read.
+pub const SEEN: u64 = 200;
 
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct Vdp {
     pub line_at: u64, pub ev_at: u64, pub frame: u64, fifo: [u64; 4], last: u64, busy: u64,
-    pub r: [u8; 32], cram: [u16; 64], /** Vertical shifts: 40, and at the end the two that the line shown began with. */ vsram: [u16; 64], /** What the chip remembers of its list of sprites. */ sat: [u8; 0x280],
+    /** The chip has 24; the last two are for the gun: lines during which the place it saw stays readable, and its interrupt. */ pub r: [u8; 32], cram: [u16; 64], /** Vertical shifts: 40, and at the end the two that the line shown began with. */ vsram: [u16; 64], /** What the chip remembers of its list of sprites. */ sat: [u8; 0x280],
     code: u32, addr: u32, half: u32, fill: u32, turn: u32,
-    pub y: u32, pub phase: u32, count: u32, pub vint: u32, pub hint: u32, /** Too many sprites, then two that meet. */ flags: u32, odd: u32,
+    pub y: u32, pub phase: u32, count: u32, /** 1 it can be read, 2 it interrupts. */ pub vint: u32, pub hint: u32, /** Too many sprites, then two that meet. */ flags: u32, odd: u32,
     drawn: u32, x: u32, held: u32, crowded: u32, pub lines: u32,
 }
 
 /// The finished picture and what it is made with: nothing of it is in a saved state.
 pub struct Screen {
-    pub dots: Vec<u32>, pub skip: bool, scale: [(u8, u8); H], w: usize, h: usize, line: [[u8; W]; 2],
+    pub dots: Vec<u32>, pub skip: bool, scale: [(u8, u8); H], pub w: usize, pub h: usize, line: [[u8; W]; 2],
     inks: [u32; 192], stale: bool, pub tint: bool, /** As many sprites on a line as the game wants. */ pub all: bool,
 }
 impl Screen {
     pub fn new() -> Screen { Screen { dots: vec![0; W * 2 * H], skip: false, scale: [(1, 1); H], w: W, h: 224, line: [[0; W]; 2], inks: [0; 192], stale: true, tint: false, all: false } }
     pub fn source(&self) -> Source<'_> { Source { dots: &self.dots, stride: W * 2, sub: W, left: 0, w: self.w, h: self.h, scale: &self.scale } }
+    /// A line made elsewhere, in colours.
+    pub fn row(&mut self, y: usize, dots: impl Iterator<Item = u32>) { self.scale[y] = (1, 1); for (o, d) in self.dots[y * 2 * W..].iter_mut().zip(dots) { *o = d; } }
     pub fn stale(&mut self) { self.stale = true; }
 }
 
@@ -111,7 +115,15 @@ impl Vdp {
     /// Nothing is being shown: transfers go fast.
     fn free(&self, y: u32) -> bool { self.r[1] & 64 == 0 || y >= self.high() }
     /// The interrupt asked of the 68000.
-    pub fn level(&self) -> u8 { if self.vint != 0 && self.r[1] & 32 != 0 { 6 } else if self.hint != 0 && self.r[0] & 16 != 0 { 4 } else { 0 } }
+    pub fn level(&self) -> u8 { if self.vint & 2 != 0 && self.r[1] & 32 != 0 { 6 } else if self.hint != 0 && self.r[0] & 16 != 0 { 4 } else if self.r[31] != 0 && self.r[11] & 8 != 0 { 2 } else { 0 } }
+    /// A gun saw dot `x` of this line, `late` steps of the counter after it. Those of the Menacer stretch what they read by a tenth.
+    pub fn flash(&mut self, x: u32, late: u32, wide: bool) {
+        let (w, steps, jump) = if self.large() { (320, 210, (0xB7, 0x2D)) } else { (256, 171, (0x94, 0x55)) };
+        let c = if !wide { x / 2 + late } else { (x * 145 / w + late) % steps };
+        self.held = self.hv(self.line_at) as u32 & 0xFF00 | if c < jump.0 { c } else { c + jump.1 };
+        self.r[30] = 3;
+        self.r[31] = 1;
+    }
     fn sprites_at(&self) -> usize { (self.r[5] as usize & if self.large() { 0x7E } else { 0x7F }) << 9 }
     /// Dots counted since the line began, as the chip counts them.
     fn column(&self, now: u64) -> u32 {
@@ -145,7 +157,7 @@ impl Md {
                 v.flags = 0;
                 s
             }
-            8 | 12 => if self.vdp.r[0] & 2 != 0 { self.vdp.held as u16 } else { self.vdp.hv(now) },
+            8 | 12 => if self.vdp.r[0] & 2 != 0 || self.vdp.r[30] != 0 { self.vdp.held as u16 } else { self.vdp.hv(now) },
             _ => 0xFFFF,
         }
     }
@@ -314,6 +326,7 @@ impl Md {
         v.ev_at += LINE;
         v.drawn = 0;
         v.x = 0;
+        v.r[30] = v.r[30].saturating_sub(1);
         v.y += 1;
         if v.y >= v.lines { v.y = 0; v.odd = if v.r[12] & 2 != 0 { v.odd ^ 1 } else { 0 }; }
         let h = v.high();
@@ -322,8 +335,8 @@ impl Md {
         } else { v.count = v.r[10] as u32; }
         if v.y == h {
             v.frame += 1;
-            v.phase = 1;
-            v.ev_at = v.line_at + ALARM;
+            v.phase = 2;
+            v.ev_at = v.line_at + ALARM - SEEN;
             if !self.screen.skip { self.screen.h = h as usize; }
         }
     }

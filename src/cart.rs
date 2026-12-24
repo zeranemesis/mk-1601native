@@ -28,8 +28,8 @@ const SERIALS: [(&str, Serial); 26] = [
 ];
 
 #[derive(Clone, Copy, PartialEq, Debug)]
-pub enum Kind { Plain, /** Eight banks of 512K. */ Banks, /** Its own processor: Virtua Racing. */ Drawing, /** The whole ROM starts from another place. */ Turned, /** Sixteen pages with address lines forced up, and a small calculator. */ Folded, /** Two cells to write and read back. */ Echo, /** Super Mario World 64: a chip that mixes bytes, and two pages to choose. */ Mixer, /** Its upper half shows the lower one once asked. */ Twice, /** Realtec: starts on its last 8K, then on the part chosen. */ Menu }
-impl Kind { pub fn banked(self) -> bool { matches!(self, Kind::Banks | Kind::Turned | Kind::Folded | Kind::Twice | Kind::Menu) } }
+pub enum Kind { Plain, /** A game of the Master System. */ Master, /** The box of HeartBeat on the first port. */ Heart, /** Eight banks of 512K. */ Banks, /** Its own processor: Virtua Racing. */ Drawing, /** The whole ROM starts from another place. */ Turned, /** Sixteen pages with address lines forced up, and a small calculator. */ Folded, /** Two cells to write and read back. */ Echo, /** Super Mario World 64: a chip that mixes bytes, and two pages to choose. */ Mixer, /** Its upper half shows the lower one once asked. */ Twice, /** Realtec: starts on its last 8K, then on the part chosen. */ Menu, /** Tenchi o Kurau III: two cells, and pages that hide others. */ Cells, /** Tekken Special: gives back one less than it was told. */ Less, /** Starts from the page whose place is written. */ Written }
+impl Kind { pub fn banked(self) -> bool { matches!(self, Kind::Banks | Kind::Turned | Kind::Folded | Kind::Twice | Kind::Menu | Kind::Cells | Kind::Written) } }
 
 /// What unlicensed cartridges answer: sum of the ROM, then places and words.
 type Answers = &'static [(u32, u16)];
@@ -45,6 +45,7 @@ const LOCKS: &[(u32, Answers)] = &[
     (0x669F9B47, &[(0x400000, 0x9000), (0x401000, 0xD300)]), // Mahjong Qingren
     (0x863CD7F6, &[(0x400000, 0x5500), (0x400002, 0x0F00), (0x400004, 0xAA00), (0x400006, 0xF000)]), // Sanguo Yanyi
     (0xC5CCAF4B, &[(0x400000, 0x5500), (0x400002, 0x0F00)]), // Super Bubble Bobble
+    (0x13E14941, &[(0x400002, 0x0F00), (0x400006, 0x1800)]), (0xF33D62A5, &[(0x400002, 0x9800), (0x400006, 0xF000)]), // Power Rangers - The Fighting Edition, Soul Blade
     (0x84A020F9, &[(0x500008, 0x5000)]), (0x3DECA165, &[(0x500008, 0x5000), (0x500208, 0xA000)]), // Rockheaven, Rockworld
     (0xF1BDAB9E, &[(0x400000, 0x5500), (0x400002, 0x0F00), (0x400004, 0xAA00), (0x400006, 0xF000)]), // Leidian Chuanshuo II
 ];
@@ -81,8 +82,10 @@ impl Cart {
     pub fn new(rom: &[u8]) -> Cart {
         let number = text(rom, 0x180..0x18E);
         let mut c = Cart { kind: Kind::Plain, serial: None, ram: (1, 0), battery: 0, locks: &[], moved: (0, 0, 0), mirror: true };
+        if crate::heart::wants(rom) { c.kind = Kind::Heart; c.battery = crate::heart::SIZE; return c; }
+        if crate::master::wants(rom) { c.kind = Kind::Master; c.battery = 0x8000; return c; }
         // Chips wired elsewhere than one after the other: Triple Play, QuackShot.
-        // Game no Kanzume: programs the Mega-CD put at 200000.
+        // Game no Kanzume: programs the Mega-CD put at 200000. Cut from their disc, the "Vol." ones erase what they call; the same games run from Sega Game Toshokan.
         if long(rom, 4) == 0x20_0214 && rom.len() < 0x4_0000 { c.moved = (0x20, 0, 0x20 + rom.len().div_ceil(0x1_0000) as u32); return c; }
         match (rom.len(), long(rom, 0x1A4)) { (0x30_0000, 0x3F_FFFF) if long(rom, 0x1B4) >> 16 == 0x20 => c.moved = (0x30, 0x20, 0x40), (0x8_0000, 0x13_FFFF) => c.moved = (0x10, 0x04, 0x14), _ => {} }
         if rom.len() > 0x40_0000 || text(rom, 0x100..0x10F).starts_with("SEGA SSF") { c.kind = Kind::Banks; }
@@ -90,10 +93,13 @@ impl Cart {
         c.locks = LOCKS.iter().find(|l| l.0 == sum).map_or(&[], |l| l.1);
         match sum {
             0xC0270B10 | 0x530CC7AB | 0x25E08034 => c.kind = Kind::Turned, // Arcade Legends, Star Odyssey
-            // Lion King III, Super King Kong 99, Super Donkey Kong 99, Samurai Shodown vs Soul Edge, Top Fighter 2000, Pokemon Stadium, Pikachu II, Gunfight
-            0xC48BF608 | 0x63FB888C | 0xD80CAB12 | 0x3B0FBC57 | 0x250A57A3 | 0x92DBFC08 | 0xB153E1BA | 0x7D10B7CF => c.kind = Kind::Folded,
+            // Lion King III, Super King Kong 99, Super Donkey Kong 99, Samurai Shodown vs Soul Edge, Top Fighter 2000, Pokemon Stadium, Pikachu II, Gunfight, Mulan
+            0xC48BF608 | 0x63FB888C | 0xD80CAB12 | 0x3B0FBC57 | 0x250A57A3 | 0x92DBFC08 | 0xB153E1BA | 0x7D10B7CF | 0x327439E2 => c.kind = Kind::Folded,
             0x97583E05 | 0x85659D4E | 0xF6461021 => c.kind = Kind::Echo, // Lion King II, Tiny Toon Adventures 3, Squirrel King
             0xC5497E75 => c.kind = Kind::Mixer,
+            0xE0262673 => c.kind = Kind::Cells,
+            0x83CD971C => c.kind = Kind::Less,
+            0xAC3C8212 => c.kind = Kind::Written, // Wisdom Tree Collection
             0x2EC5F69B => c.kind = Kind::Twice, // Legend of Wukong, Super Fighter Team
             _ if rom.len() == 0x8_0000 && rom[0x7_E000..0x7_E005] == [0, 0xFF, 0xFF, 0, 0] && rom[0x7_E100..].starts_with(b"SEGA") => c.kind = Kind::Menu,
             _ => {}
@@ -124,6 +130,7 @@ impl Md {
     }
     /// A place of the cartridge that is not plain memory.
     pub fn cart_read(&mut self, at: u32) -> u8 {
+        if self.in_cart && at & 0xFFFE == 0xFFFE { return self.cart_pads().to_be_bytes()[at as usize & 1]; }
         if let Some(s) = self.cart.serial {
             if at & !1 == s.read.0 & !1 { // Nobody pulls the wire: it shows what the console puts there.
             let c = &self.io.cart;
@@ -133,6 +140,8 @@ impl Md {
         if let Some(v) = self.answer(at) { return v; }
         let lock = self.io.cart.lock;
         if self.cart.kind == Kind::Echo && at >> 16 == 0x40 { return if at & 2 != 0 { lock[(at >> 2 & 1) as usize] as u8 } else { 0 }; }
+        if self.cart.kind == Kind::Cells && at >> 20 == 4 { return lock[(at >> 2 & 1) as usize] as u8; }
+        if self.cart.kind == Kind::Less && at >> 16 == 0x40 { return if at & 15 == 2 { lock[0].wrapping_sub(1) as u8 & 15 } else { 0 }; }
         if self.cart.kind == Kind::Folded && at >> 20 == 6 {
             let v = lock[0] as u8;
             return if at & 15 < 5 { 0 } else { match lock[1] & 3 { 0 => v << 1, 1 => v >> 1, 2 => v.rotate_left(4), _ => v.reverse_bits() } };
@@ -154,10 +163,15 @@ impl Md {
     /// The ROM now starts from page `n`, or has `n` in its address lines.
     pub fn turn_rom(&mut self, n: u8) { if self.io.cart.banks[0] != n { self.io.cart.banks = [n; 8]; self.remap(); self.cpu.next = 0; } }
     pub fn cart_write(&mut self, at: u32, v: u8) {
+        if self.in_cart && at & 0xF8_FFFF == 0x38_FFFF { self.cart_line(v); }
         match self.cart.kind {
             Kind::Echo if at >> 16 == 0x40 && at & 2 == 0 => self.io.cart.lock[(at >> 2 & 1) as usize] = v as u16,
             Kind::Folded if at >> 20 == 6 && at & 15 < 4 => self.io.cart.lock[(at >> 1 & 1) as usize] = v as u16,
             Kind::Folded if at >> 20 == 7 => self.turn_rom(v & 63),
+            Kind::Cells if at >> 20 == 4 => self.io.cart.lock[(at >> 2 & 1) as usize] = v as u16,
+            Kind::Cells if at >> 20 == 6 => self.turn_rom(match v { 0xD7 => 3, 0xD3 | 0xF1 => 1, _ => 0 }),
+            // One bit a place, until the first one clears them.
+            Kind::Less if at >> 16 == 0x40 => match at & 15 { 0 => self.io.cart.lock[0] = 0, k @ (4 | 6 | 8 | 10) => self.io.cart.lock[0] |= 1 << (k / 2 - 2), _ => {} },
             // Star Odyssey: eight banks of 256K.
             Kind::Mixer => {
                 let pages = self.io.cart.banks[0];

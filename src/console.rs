@@ -12,11 +12,11 @@ const PIECE: usize = 64;
 #[derive(Clone, Copy, PartialEq)]
 pub struct Look { pub tint: bool, pub all: bool, pub soft: bool, pub six: bool, pub turn: u32 }
 
-fn sum(d: &[u8]) -> u32 { d.iter().fold(0x811C_9DC5, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193)) }
+pub fn sum(d: &[u8]) -> u32 { d.iter().fold(0x811C_9DC5, |h, &b| (h ^ b as u32).wrapping_mul(0x0100_0193)) }
 
 impl Console {
     /// Runs to the next picture; without drawing it when `skip`.
-    pub fn play(&mut self, keys: [u16; 2], skip: bool) { self.keys = keys; self.screen.skip = skip; self.frame(); }
+    pub fn play(&mut self, keys: [u16; 4], skip: bool) { self.keys = keys; self.screen.skip = skip; self.hold_codes(); self.frame(); }
     pub fn look(&mut self, l: &Look) {
         if self.screen.tint != l.tint { self.screen.tint = l.tint; self.screen.stale(); }
         (self.screen.all, self.soft, self.six) = (l.all, l.soft, l.six);
@@ -41,13 +41,11 @@ impl Console {
         self.parts().copy_from_slice(parts);
         self.restored();
     }
-    /// The header tells games apart; reading all of it each time would be felt.
-    fn game(&self) -> u32 { sum(&self.rom[..0x200]) ^ self.rom.len() as u32 }
     /// As kept in a file: format, game, contents, then the bytes without their repetitions.
     pub fn save(&mut self) -> Vec<u8> {
         let mut all = vec![];
         self.put(&mut all);
-        let mut out: Vec<u8> = [FORMAT, self.game(), sum(&all)].iter().flat_map(|v| v.to_le_bytes()).collect();
+        let mut out: Vec<u8> = [FORMAT, self.game, sum(&all)].iter().flat_map(|v| v.to_le_bytes()).collect();
         pack(&all, &mut out);
         out
     }
@@ -55,10 +53,13 @@ impl Console {
     pub fn load(&mut self, state: &[u8]) -> Result<(), &'static str> {
         let word = |k: usize| state.get(k * 4..k * 4 + 4).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).ok_or(tr("ETAT ILLISIBLE"));
         if word(0)? != FORMAT { return Err(tr("ETAT D'UNE AUTRE VERSION")); }
-        if word(1)? != self.game() { return Err(tr("ETAT D'UN AUTRE JEU")); }
+        if word(1)? != self.game { return Err(tr("ETAT D'UN AUTRE JEU")); }
         let size = self.mem.len() + self.parts().len();
-        let all = unpack(&state[12..], size).ok_or(tr("ETAT ILLISIBLE"))?;
-        if all.len() != size || word(2)? != sum(&all) { return Err(tr("ETAT ILLISIBLE")); }
+        let mut all = unpack(&state[12..], size).ok_or(tr("ETAT ILLISIBLE"))?;
+        // Before version 0.2 nothing was said of what is plugged in the ports.
+        let old = size - (std::mem::size_of::<crate::ports::Talk>() + 7 & !7);
+        if all.len() != size && all.len() != old || word(2)? != sum(&all) { return Err(tr("ETAT ILLISIBLE")); }
+        all.resize(size, 0);
         self.take(&all);
         Ok(())
     }
@@ -144,9 +145,9 @@ fn states_come_back() {
     let at = 0x8000;
     let mut c = Console::new(counts(b"GM 00000001-00")).unwrap();
     let count = |c: &Console| c.seen(at + 1) as u16 * 256 + c.seen(at) as u16;
-    for _ in 0..3 { c.play([0; 2], false); }
+    for _ in 0..3 { c.play([0; 4], false); }
     let state = c.save();
-    let run = |c: &mut Console| (0..5).map(|_| { c.play([0; 2], false); count(c) }).collect::<Vec<_>>();
+    let run = |c: &mut Console| (0..5).map(|_| { c.play([0; 4], false); count(c) }).collect::<Vec<_>>();
     let after = run(&mut c);
     // Clocks of a picture over those of both instructions: 262 lines, 26 clocks.
     let turns = 262 * 3420 / 7 / 26;
@@ -155,7 +156,7 @@ fn states_come_back() {
     assert_eq!(run(&mut c), after);
     let mut r = Rewind::default();
     let mut seen = vec![];
-    for _ in 0..4 { c.play([0; 2], false); seen.push(count(&c)); r.push(&mut c); }
+    for _ in 0..4 { c.play([0; 4], false); seen.push(count(&c)); r.push(&mut c); }
     for k in [3, 2, 1, 0, 0] { r.back(&mut c); assert_eq!(count(&c), seen[k]); }
     let mut bad = state.clone();
     let middle = bad.len() / 2;
@@ -190,7 +191,7 @@ fn processors_count_right() {
     let [blocks, steps] = [false, true].map(|step| {
         let mut c = Console::new(rom.clone()).unwrap();
         c.step = step;
-        for _ in 0..4 { c.play([0; 2], false); }
+        for _ in 0..4 { c.play([0; 4], false); }
         assert_eq!(c.mem[0x8000..0x8010], [0x13, 0xBA, 0x83, 0, 0xFF, 0xFF, 0xFF, 0xFD, 0xFF, 0xFE, 0, 1, 1, 0x11, 0, 0], "68000, step {step}");
         assert_eq!(c.mem[0x1_1000..0x1_1004], [0xBA, 0x13, 0x42, 0x46], "Z80, step {step}");
         c.mem[..0x1_2000].to_vec()
@@ -226,6 +227,21 @@ fn cartridges_turn() {
     assert_eq!([0x300, 0x2300, 0x3_E300].map(|a| c.read8(a)), [63; 3]);
     c.write8(0x40_4000, 2);
     assert_eq!([0x300, 0x1_2300].map(|a| c.read8(a)), [32, 41]);
+    // Tenchi o Kurau III: what is written comes back at other places, and a page hides another until told otherwise.
+    let paged = |kind| { let mut c = Console::new((0..0x20_0000u32).map(|a| (a >> 16) as u8).collect()).unwrap(); c.cart.kind = kind; c.remap(); c };
+    let mut c = paged(Kind::Cells);
+    for (at, v) in [(0x4C_AC92, 0x20), (0x4D_8076, 0x63), (0x6F_8A80, 0xD7)] { c.write8(at, v); }
+    assert_eq!([0x4C_A480, 0x4C_3454, 0x4_C800].map(|a| c.read8(a)), [0x20, 0x63, 7]);
+    c.write8(0x61_0230, 0);
+    assert_eq!(c.read8(0x4_C800), 4);
+    // Tekken Special: bits 0 and 3 make nine, the answer is eight.
+    let mut c = paged(Kind::Less);
+    for at in [0x40_0000, 0x40_0004, 0x40_0004, 0x40_000A] { c.write8(at, 1); }
+    assert_eq!(c.read8(0x40_0002), 8);
+    // Wisdom Tree Collection: the place written is the page.
+    let mut c = paged(Kind::Written);
+    c.write8(0xA1_3010, 0);
+    assert_eq!([0x300, 0x1_0300].map(|a| c.read8(a)), [0x10, 0x11]);
     // The mixer: a key, a byte, and what comes out; then a page.
     let mut rom = vec![0; 0x10_0000];
     for (k, b) in rom.chunks_exact_mut(0x1_0000).enumerate() { b.fill(k as u8); }

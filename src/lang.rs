@@ -87,6 +87,12 @@ const TEXTS: &[[&str; 5]] = &[
     ["CLAVIER", "KEYBOARD", "TECLADO", "TASTATUR", "TASTIERA"],
     ["JOUEUR 1", "PLAYER 1", "JUGADOR 1", "SPIELER 1", "GIOCATORE 1"],
     ["JOUEUR 2", "PLAYER 2", "JUGADOR 2", "SPIELER 2", "GIOCATORE 2"],
+    ["JOUEUR 3", "PLAYER 3", "JUGADOR 3", "SPIELER 3", "GIOCATORE 3"],
+    ["JOUEUR 4", "PLAYER 4", "JUGADOR 4", "SPIELER 4", "GIOCATORE 4"],
+    ["JEU A LA SOURIS: VOIR REGLAGES", "PLAYS WITH A MOUSE: SEE SETTINGS", "JUEGO CON RATON: VER AJUSTES", "SPIEL MIT MAUS: EINSTELLUNGEN", "GIOCO COL MOUSE: IMPOSTAZIONI"],
+    ["JEU AU PISTOLET: VOIR REGLAGES", "PLAYS WITH A GUN: SEE SETTINGS", "JUEGO CON PISTOLA: VER AJUSTES", "SPIEL MIT PISTOLE: EINSTELLUNGEN", "GIOCO CON PISTOLA: IMPOSTAZIONI"],
+    ["SOURIS DU PC", "PC MOUSE", "RATON DEL PC", "PC-MAUS", "MOUSE DEL PC"],
+    ["SOURIS OU PISTOLET", "MOUSE OR GUN", "RATON O PISTOLA", "MAUS ODER PISTOLE", "MOUSE O PISTOLA"],
     ["LANGUE", "LANGUAGE", "IDIOMA", "SPRACHE", "LINGUA"],
     ["COMME WINDOWS", "SAME AS WINDOWS", "COMO WINDOWS", "WIE WINDOWS", "COME WINDOWS"],
     ["REGLAGES D'ORIGINE", "DEFAULT SETTINGS", "AJUSTES ORIGINALES", "STANDARDWERTE", "IMPOSTAZIONI ORIGINALI"],
@@ -122,6 +128,13 @@ const TEXTS: &[[&str; 5]] = &[
     ["QUITTER", "QUIT", "SALIR", "BEENDEN", "ESCI"],
     ["REPRENDRE", "RESUME", "CONTINUAR", "WEITER", "RIPRENDI"],
     ["SUCCES", "ACHIEVEMENTS", "LOGROS", "ERFOLGE", "OBIETTIVI"],
+    ["CODES DE TRICHE", "CHEAT CODES", "TRUCOS", "CHEATS", "TRUCCHI"],
+    ["NOUVEAU CODE", "NEW CODE", "CODIGO NUEVO", "NEUER CODE", "NUOVO CODICE"],
+    ["LISTE PLEINE", "LIST FULL", "LISTA LLENA", "LISTE VOLL", "LISTA PIENA"],
+    ["CODE INCONNU. EXEMPLES: ABCD-EFGH, FFFE12:0009", "UNKNOWN CODE. EXAMPLES: ABCD-EFGH, FFFE12:0009", "CODIGO NO VALIDO. EJ.: ABCD-EFGH, FFFE12:0009", "CODE UNBEKANNT. BSP.: ABCD-EFGH, FFFE12:0009", "CODICE IGNOTO. ESEMPI: ABCD-EFGH, FFFE12:0009"],
+    ["ENTREE:OUI OU NON  SUPPR:EFFACER  ECHAP:RETOUR", "ENTER:YES OR NO  DEL:DELETE  ESC:BACK", "INTRO:SI O NO  SUPR:BORRAR  ESC:VOLVER", "EINGABE:JA/NEIN  ENTF:LOESCHEN  ESC:ZURUECK", "INVIO:SI O NO  CANC:ELIMINA  ESC:INDIETRO"],
+    ["PAS DE SUCCES TANT QU'UN CODE EST ACTIF", "NO ACHIEVEMENTS WHILE A CODE IS ON", "SIN LOGROS MIENTRAS HAYA UN CODIGO ACTIVO", "KEINE ERFOLGE, SOLANGE EIN CODE AKTIV IST", "NIENTE OBIETTIVI CON UN CODICE ATTIVO"],
+    ["CODES NON ENREGISTRES", "CODES NOT SAVED", "CODIGOS NO GUARDADOS", "CODES NICHT GESPEICHERT", "CODICI NON SALVATI"],
     ["RECOMMENCER", "RESTART", "REINICIAR", "NEU STARTEN", "RICOMINCIA"],
     ["EN JEU, TENIR TAB: AVANCE RAPIDE", "IN GAME, HOLD TAB: FAST FORWARD", "JUGANDO, MANTENER TAB: AVANCE RAPIDO", "IM SPIEL, TAB HALTEN: VORSPULEN", "IN GIOCO, TIENI TAB: AVANTI VELOCE"],
     ["TENIR RETOUR ARRIERE: REVENIR EN ARRIERE", "HOLD BACKSPACE: REWIND", "MANTENER RETROCESO: REBOBINAR", "RUECKTASTE HALTEN: ZURUECKSPULEN", "TIENI BACKSPACE: RIAVVOLGI"],
@@ -208,7 +221,7 @@ mod tests {
     fn every_text_is_translated() {
         // The same in all languages, or not shown.
         let same = ["GAMEBANANA", "RETROACHIEVEMENTS", "MK-1601NATIVE", "START", "MODE", "MODS", "BACK+START", "FRANCAIS", "ENGLISH", "ESPANOL", "DEUTSCH", "ITALIANO", "CONNECTE", "APPDATA", "POST", "CARGO_PKG_VERSION"];
-        for code in [include_str!("ui.rs"), include_str!("win.rs"), include_str!("mods.rs"), include_str!("net.rs"), include_str!("zip.rs"), include_str!("console.rs"), include_str!("md.rs"), include_str!("filter.rs")] {
+        for code in [include_str!("ui.rs"), include_str!("win.rs"), include_str!("mods.rs"), include_str!("net.rs"), include_str!("zip.rs"), include_str!("console.rs"), include_str!("md.rs"), include_str!("filter.rs"), include_str!("cheats.rs")] {
             for line in code.split("#[cfg(test)]").next().unwrap().split("#[test]").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")) {
                 // Bytes are not texts.
                 for t in line.replace("b\"", "\"b:").split('"').skip(1).step_by(2).filter(|t| !t.starts_with("b:")) {
@@ -233,7 +246,7 @@ mod tests {
         for b in ui::PLACE { line("REGION (AU DEPART)", b); }
         for b in ui::HELP { line(b.0, b.1); }
         for b in NAMES { line("LANGUE", b); }
-        for (a, b) in [("COULEURS", "COMME LA CONSOLE"), ("SPRITES", "SANS CLIGNOTEMENT"), ("MANETTES", "6 BOUTONS"), ("RETROACHIEVEMENTS", "NON CONNECTE"), ("ESPACE DISQUE DES MODS", "..."), ("SUCCES", "NON CONNECTE")] { line(a, b); }
+        for (a, b) in [("COULEURS", "COMME LA CONSOLE"), ("SPRITES", "SANS CLIGNOTEMENT"), ("MANETTES", "6 BOUTONS"), ("RETROACHIEVEMENTS", "NON CONNECTE"), ("ESPACE DISQUE DES MODS", "..."), ("SUCCES", "NON CONNECTE"), ("CODES DE TRICHE", "AUCUN"), ("NOUVEAU CODE", "ABCD-EFGH+ABCD-EFG_")] { line(a, b); }
         assert_eq!(fill("A {} B {}", &[&1, &"x"]), "A 1 B x");
         assert_eq!([0x040C, 0x0C0C, 0x0409, 0x0C0A, 0x0407, 0x0410, 0x0411].map(column), [0, 0, 1, 2, 3, 4, 1]);
     }

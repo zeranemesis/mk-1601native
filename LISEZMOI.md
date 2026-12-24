@@ -6,8 +6,8 @@ Un seul programme Windows, sans installation : `target/release/mk-1601native.exe
 - Double-clic : le lanceur. Choisir le dossier des jeux (`.md`, `.gen`, `.bin`, `.smd`, `.68k`, `.zip`, et zip dans un zip) : rien n'est extrait.
 - Ou déposer un jeu, un zip ou un dossier sur le programme.
 - Échap : menu, réglages, touches. F5 / F7 : sauver / charger l'état (6 emplacements avec leur image).
-  Tab : accéléré. Retour arrière : remonter le temps. F11 : plein écran.
-- Manettes Xbox et autres, deux joueurs : X/A/B = A/B/C, LB/Y/RB = X/Y/Z, Back = MODE,
+  Tab : accéléré. Retour arrière : remonter le temps. Les jeux s'ouvrent en plein écran ; F11 passe en fenêtre, et ce choix est gardé.
+- Manettes Xbox et autres, jusqu'à quatre joueurs : X/A/B = A/B/C, LB/Y/RB = X/Y/Z, Back = MODE,
   gâchettes pour accélérer et remonter le temps, Back + Start pour le menu.
 - La région vient du nom du fichier (USA, Japon, Europe), sinon du jeu ; un réglage permet de l'imposer.
 
@@ -36,7 +36,15 @@ Un téléchargement est refusé s'il ne laisse pas au moins 64 Mo libres.
 
 Au départ, tout est comme sur la console : couleurs, sprites, son et vitesse. Les améliorations se choisissent ensuite :
 filtres d'image, couleurs vives, sprites sans clignotement, son clair, 68000 accéléré contre les ralentis (×1,4 à ×2,3), images jouées en avance pour réduire le temps de réponse, vitesse de l'avance rapide, région,
-manettes à 3 ou 6 boutons, touches des deux joueurs.
+manettes à 3 ou 6 boutons, touches, et quel joueur a le clavier.
+
+## À trois ou quatre, à la souris, au pistolet
+
+- **3 ou 4 joueurs** : brancher les manettes suffit. L'adaptateur que le jeu connaît (Sega, Electronic Arts, ou les prises de la cartouche
+  chez Codemasters) est mis tout seul. Avec moins de manettes que de joueurs, le réglage CLAVIER donne le clavier au joueur voulu.
+- **Souris et pistolets** : mettre SOURIS DU PC sur SOURIS OU PISTOLET. Le jeu le rappelle au départ quand il s'en sert.
+  Clic gauche pour tirer ; le pistolet (Menacer ou Justifier) est choisi selon le jeu.
+- **Body Count** : à l'écran des appareils, choisir le pistolet avec Droite, puis Start.
 
 Menus en français, anglais, espagnol, allemand et italien : la langue d'affichage de Windows au départ, l'anglais si elle n'en fait
 pas partie, et le réglage LANGUE pour en changer. Les jeux, eux, restent dans la langue de leur cartouche.
@@ -44,6 +52,18 @@ pas partie, et le réglage LANGUE pour en changer. Les jeux, eux, restent dans l
 Le programme n'est pas signé : un antivirus peut le bloquer au premier lancement.
 
 Seul dossier écrit : `%APPDATA%\mk-1601native` (réglages, sauvegardes, états, mods), et celui des mods s'il a été déplacé.
+
+## Codes de triche
+
+En jeu, Échap puis CODES DE TRICHE : taper un code et Entrée. Entrée l'active ou le coupe, Suppr l'efface. 14 par jeu, gardés d'une partie à l'autre.
+
+- Game Genie : `GJ6A-CA7A`. Le code « maître » que demandent certaines listes est le plus souvent inutile.
+- Action Replay : `FFFE12:0009`, une adresse et une valeur. En mémoire (`FFxxxx`), `00` suivi de deux chiffres ne change qu'un octet.
+- Un code en plusieurs parties se tape en une fois, séparées par un espace ou un `+`.
+
+Un code vaut pour une version précise du jeu (USA, Europe, Japon) : avec une autre, il peut ne rien faire ou bloquer la partie.
+Le fichier du jeu n'est jamais modifié. Aucun succès RetroAchievements n'est gagné tant qu'un code est actif.
+Limite : les codes qui visent la cartouche ne suivent pas les changements de bancs des très rares jeux qui en ont.
 
 ## RetroAchievements
 
@@ -64,6 +84,10 @@ jamais interprétées. Seule exception : la puce SVP de Virtua Racing, qui l'est
 | `jit.rs`, `asm.rs` | code natif en mémoire et liens entre blocs ; assembleur x64 |
 | `vdp.rs`, `sound.rs` | image ; YM2612 et PSG |
 | `console.rs`, `filter.rs`, `ui.rs`, `win.rs`, `zip.rs`, `png.rs` | états, filtres, menus, fenêtre, archives, images |
+| `ports.rs` | adaptateurs à 4 manettes, souris, pistolets |
+| `heart.rs`, `master.rs` | boîtier HeartBeat ; jeux Master System sur cartouche Mega Drive |
+| `cheats.rs` | codes Game Genie et Action Replay |
+| `lang.rs` | textes en cinq langues |
 | `mods.rs` | patchs, GameBanana et place sur le disque |
 | `ra.rs`, `net.rs` | règles des succès ; échanges avec les sites |
 
@@ -75,8 +99,13 @@ jamais interprétées. Seule exception : la puce SVP de Virtua Racing, qui l'est
     ./livraison.sh        (Git Bash : fait dist/mk-1601native.zip)
 
 Pour comparer avec un autre programme, `--bench` lit ces variables : `PLAY` (touches), `FRAMES` (une image sur 20 dans un fichier),
-`ALL` (sprites sans limite), `THREE` (manettes à 3 boutons), `STEP` (une instruction à la fois), `REGION`.
+`ALL` (sprites sans limite), `THREE` (manettes à 3 boutons), `STEP` (une instruction à la fois), `REGION`, `CODES` (codes de triche, séparés par des espaces),
+`PLUG` (`four`, `mouse` ou `auto`), `PORT`, `MOVE` et `AIM` (déplacement ou visée, `x,y`), `MEMORY` (la mémoire à la fin, dans un fichier).
 
-Non géré : Mega-CD et 32X (leurs BIOS et les programmes « Game no Kanzume Vol. »), cartouches HeartBeat, jeu Master System
-de Phantasy Star Fukkokuban, adaptateurs à 4 joueurs, pistolets, souris, écran large, et une partie des prototypes et des
-cartouches pirates.
+Non géré : Mega-CD et 32X (deux autres consoles : leurs disques, leurs jeux et leurs BIOS ne démarrent pas), écran large.
+
+Ne démarrent pas non plus, comme sur l'émulateur qui sert de comparaison : les sept programmes « Game no Kanzume Vol. 1 » et « Vol. 2 »,
+copies incomplètes tirées d'un disque (les mêmes jeux marchent en version « Sega Game Toshokan »), Pro Action Replay 2 sans cartouche
+par-dessus, et des prototypes ou cartouches pirates inachevés ou mal copiés.
+
+HeartBeat : le vélo et le capteur de pouls n'existent pas sur PC. Les quatre jeux reçoivent un pouls et une vitesse constants.
