@@ -5,9 +5,9 @@ Un seul programme Windows, sans installation : `target/release/mk-1601native.exe
 
 - Double-clic : le lanceur. Choisir le dossier des jeux (`.md`, `.gen`, `.bin`, `.smd`, `.68k`, `.zip`, et zip dans un zip) : rien n'est extrait.
 - Ou déposer un jeu, un zip ou un dossier sur le programme.
-- Échap : menu, réglages, touches. F5 / F7 : sauver / charger l'état (6 emplacements avec leur image).
+- F1 : ouvre le menu du jeu (reprendre, états, succès, codes, réglages, commandes) et le ferme, où qu'on y soit. Échap l'ouvre aussi, puis revient d'une page. F1 ne peut donc pas servir de touche de jeu. F5 / F7 : sauver / charger l'état (6 emplacements avec leur image).
   F12 : capture d'écran. F8 : ralenti (moitié, quart). F9 : image par image, F8 pour reprendre. Tab : accéléré. Retour arrière : remonter le temps. Un jeu s'ouvre toujours en plein écran ; F11 passe en fenêtre.
-- Dans le lanceur : flèches pour choisir une jaquette, Page haut et Page bas pour changer d'onglet, lettres pour chercher, Tab pour les réglages.
+- Dans le lanceur : flèches pour choisir une jaquette, Page haut et Page bas pour changer d'onglet, lettres pour chercher, F1 (ou Tab) pour les réglages, où se choisit aussi le dossier des jeux.
 - Manettes Xbox et autres, jusqu'à quatre joueurs : X/A/B = A/B/C, LB/Y/RB = X/Y/Z, Back = MODE,
   gâchettes pour accélérer et remonter le temps, Back + Start pour le menu.
 - La région vient du nom du fichier (USA, Japon, Europe), sinon du jeu ; un réglage permet de l'imposer.
@@ -70,7 +70,7 @@ Au départ, tout est comme sur la console : couleurs, sprites, son et vitesse. L
 - COMMANDES : boutons de la manette (chacun au choix, avec tir automatique), touches du clavier, 3 ou 6 boutons, zone morte du stick, joueur qui a le clavier.
   Les manettes Xbox et les autres marchent ensemble.
 
-En jeu, POUR CE JEU SEULEMENT garde à part tous les réglages d'image, de son, de jeu et de commandes : les autres jeux ne changent pas.
+En jeu, CE JEU SEULEMENT garde à part tous les réglages d'image, de son, de jeu et de commandes : les autres jeux ne changent pas.
 
 GARDER OU J'AI QUITTE : en quittant un jeu, l'endroit est gardé. Le lanceur propose alors REPRENDRE LA PARTIE ou RECOMMENCER LE JEU ;
 un jeu ouvert directement reprend tout seul.
@@ -92,7 +92,7 @@ Seul dossier écrit : `%APPDATA%\mk-1601native` (réglages, sauvegardes, états,
 
 ## Codes de triche
 
-En jeu, Échap puis CODES DE TRICHE : taper un code et Entrée. Entrée l'active ou le coupe, Suppr l'efface. 14 par jeu, gardés d'une partie à l'autre.
+En jeu, F1 puis CODES DE TRICHE : taper un code et Entrée. Entrée l'active ou le coupe, Suppr l'efface. 14 par jeu, gardés d'une partie à l'autre.
 
 - Game Genie : `GJ6A-CA7A`. Le code « maître » que demandent certaines listes est le plus souvent inutile.
 - Action Replay : `FFFE12:0009`, une adresse et une valeur. En mémoire (`FFxxxx`), `00` suivi de deux chiffres ne change qu'un octet.

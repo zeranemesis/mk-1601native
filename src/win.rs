@@ -399,7 +399,7 @@ impl Window {
                         0x0D if m.msg == 0x104 => cfg.full ^= new, // Alt+Enter
                         0x0D => i.ok |= new, 0x1B => i.back |= new,
                         0x7A => cfg.full ^= new, // F11
-                        0x09 => i.menu |= new, 0x21 => i.page_up = true, 0x22 => i.page_down = true, 0x08 => i.erase = true,
+                        0x09 => i.menu |= new, 0x70 => i.f1 |= new, 0x21 => i.page_up = true, 0x22 => i.page_down = true, 0x08 => i.erase = true,
                         _ => {}
                     }
                 }
@@ -602,7 +602,7 @@ impl Window {
     }
 }
 /// The key at a place of the keyboard; beyond 0x100, those of the arrows.
-unsafe fn usual(place: u16) -> u16 { match place { 0x148 => 0x26, 0x150 => 0x28, 0x14B => 0x25, 0x14D => 0x27, p => MapVirtualKeyW(p as u32, 1) as u16 } }
+pub fn usual(place: u16) -> u16 { match place { 0x148 => 0x26, 0x150 => 0x28, 0x14B => 0x25, 0x14D => 0x27, p => unsafe { MapVirtualKeyW(p as u32, 1) as u16 } } }
 
 /// `place`: number in `ui::PLACE`; the one of the game is told by its name, or else by its header.
 pub fn open(e: &Entry, place: u8) -> Result<Console, String> {
@@ -664,6 +664,8 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         From::Left => match std::fs::read(left_path(id)).map(|d| c.load(&d)) { Ok(Ok(())) => {} Ok(Err(why)) => w.say(why), Err(_) => w.say(tr("ETAT ILLISIBLE")) },
         From::Start => {}
     }
+    // Unless there is something else to say.
+    if w.note.1 == 0 { w.say(tr("F1: MENU")); }
     let mut pause: Option<Pause> = None;
     let mut screen: Box<Screen> = ui::blank();
     let (mut tick, mut combo) = (0u32, false);
@@ -688,7 +690,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             let wide = wide as usize;
             screen.fill(0);
             ui::picture(&mut screen, &c.screen.source(), ((ui::W - wide) / 2, 0, wide, ui::H), true);
-            p.draw(&mut screen, cfg, &title, SHOT, (&w.ra.book, &w.ra.badges), tick);
+            p.draw(&mut screen, cfg, &title, &c.screen.source(), SHOT, (&w.ra.book, &w.ra.badges), tick);
             w.menus(&screen);
             w.hush(cfg.volume);
             w.wait(TICK, false);
@@ -735,9 +737,9 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         let front = w.front();
         let held = |k: u16, pull: bool| front && (pull || free(k) && GetAsyncKeyState(k as i32) < 0);
         let (back, fast) = (held(0x08, w.pad.pull[0]), held(0x09, w.pad.pull[1]));
-        // Escape, or Mode and Start together on a pad.
+        // F1 or Escape, or Mode and Start together on a pad.
         let both = w.pad.both;
-        if w.input.back || both && !combo { w.held = w.pad.menu; w.effect = None; pause = Some(Pause::new(from_launcher, slots(id), slot, c.codes.clone())); }
+        if w.input.f1 || w.input.back || both && !combo { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; pause = Some(Pause::new(from_launcher, slots(id), slot, c.codes.clone(), e.kind)); }
         combo = both;
         let keys = std::array::from_fn(|k| b[k] & !stale[k]);
         if !back && !fast && (single && !one || !single && tick % slow != 0) {
