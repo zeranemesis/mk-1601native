@@ -48,7 +48,7 @@ pub struct Md {
     /// One instruction at a time, always: slower, to check the blocks against.
     pub step: bool,
     /** Last error of the program: vector and address. */ pub fault: (u32, u32, u32),
-    pub ahead: usize,
+    pub ahead: usize, pub draw: crate::svp::Draw,
     /// Cheat codes, and the bytes of the ROM they replaced.
     pub codes: crate::cheats::Cheats, pub kept: Vec<(usize, u8)>, /** Of the header and the size: tells the games apart. */ pub game: u32,
     /// Where in the native code the last slow read came from.
@@ -112,6 +112,7 @@ impl Console {
             (&raw mut (*p).six).write(true);
             (&raw mut (*p).plug).write(Plug::Pads);
             (&raw mut (*p).at).write(at);
+            (&raw mut (*p).draw).write(Default::default());
             ((*p).taps, (*p).in_cart, (*p).sight) = (taps, in_cart, sight);
             (&raw mut (*p).turn).write(7);
             let mut c = Console(p);
@@ -164,7 +165,7 @@ impl Md {
     pub fn europe(&self) -> bool { self.vdp.lines == 313 }
     pub fn speed(&mut self, turn: u32) { if self.turn != turn { self.turn = turn; self.again(); } }
     /// Everything of the 68000 is translated again.
-    pub fn again(&mut self) { self.jit.flush(); for m in &mut self.marks { *m &= !1; } self.explore(); }
+    pub fn again(&mut self) { self.jit.flush(); for m in &mut self.marks { *m &= !1; } self.svp_again(); self.explore(); }
 
     // ---- Memory map ----
     pub fn remap(&mut self) {
@@ -463,7 +464,7 @@ impl Md {
     }
     pub fn blocks(&self) -> usize { self.jit.count + self.zjit.count }
     /// After `mem` and `parts` were put back.
-    pub fn restored(&mut self) { self.remap(); self.screen.stale(); self.cpu.next = 0; self.z.next = 0; }
+    pub fn restored(&mut self) { self.remap(); self.draw.stale = 1; self.screen.stale(); self.cpu.next = 0; self.z.next = 0; }
     pub fn battery(&mut self) -> &mut [u8] { &mut self.mem[KEPT..KEPT + self.cart.battery] }
     /// Memory in the order of RetroAchievements: words of the 68000 with their bytes exchanged, then what the cartridge keeps.
     pub fn seen(&self, at: u32) -> u8 { match at as usize { a @ 0..0x1_0000 => self.mem[a ^ 1], a @ 0x1_0000..0x2_0000 => self.mem[KEPT + a - 0x1_0000], _ => 0 } }

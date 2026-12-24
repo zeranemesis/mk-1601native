@@ -10,7 +10,7 @@ pub use Rm::*;
 pub const ADD: u8 = 0; pub const OR: u8 = 1; pub const ADC: u8 = 2; pub const SBB: u8 = 3; pub const AND: u8 = 4; pub const SUB: u8 = 5; pub const XOR: u8 = 6; pub const CMP: u8 = 7;
 pub const ROL: u8 = 0; pub const ROR: u8 = 1; pub const RCL: u8 = 2; pub const RCR: u8 = 3; pub const SHL: u8 = 4; pub const SHR: u8 = 5; pub const SAR: u8 = 7;
 /// Conditions: overflow, carry, zero, below or equal, sign, less, less or equal. The odd number after each is its opposite.
-pub const O: u8 = 0; pub const C: u8 = 2; pub const NC: u8 = 3; pub const Z: u8 = 4; pub const NZ: u8 = 5; pub const A: u8 = 7; pub const S: u8 = 8;
+pub const O: u8 = 0; pub const C: u8 = 2; pub const NC: u8 = 3; pub const Z: u8 = 4; pub const NZ: u8 = 5; pub const A: u8 = 7; pub const S: u8 = 8; pub const LE: u8 = 14;
 
 pub struct Asm {
     pub buf: Vec<u8>,

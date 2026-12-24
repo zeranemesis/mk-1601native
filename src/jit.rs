@@ -147,7 +147,7 @@ impl Jit {
     /// Runs from `key` until a block leaves. `make` translates what is missing: it returns the length of the original,
     /// and, for code in `mem`, its place there.
     /// # Safety
-    /// `mem` must be the memory of the console, marks included.
+    /// `mem` must be the memory of the console, marks included; or null if `make` never answers with a place there.
     pub unsafe fn run(&mut self, key: u32, mem: *mut u8, make: impl FnOnce(&mut Jit, &mut Asm) -> (Option<u32>, u32)) {
         let entry = self.get(key, mem, make);
         self.enter.unwrap_unchecked()(entry);
@@ -174,7 +174,7 @@ impl Jit {
                 return e;
             }
         }
-        if self.full() { self.flush(); for k in 0..MARKS { *mem.add(MARKS + k) &= !self.bit; } }
+        if self.full() { self.flush(); if !mem.is_null() { for k in 0..MARKS { *mem.add(MARKS + k) &= !self.bit; } } }
         self.holes.clear();
         let mut a = Asm::new(self.here());
         let (at, len) = make(self, &mut a);
