@@ -418,6 +418,7 @@ mod tests {
         // Older versions of Windows, and Wine, do without this program.
         let out = made.is_ok_and(|s| s.success()).then(|| unpacked(fs::read(dir.join("a.7z")).unwrap(), &dir));
         fs::remove_dir_all(&dir).unwrap();
+        println!("archive 7z lue : {}", out.is_some());
         assert!(out.is_none_or(|o| o.len() == 1 && o[0].0.ends_with("Bleu [v1].ips") && o[0].1 == b"PATCHEOF"));
     }
 
