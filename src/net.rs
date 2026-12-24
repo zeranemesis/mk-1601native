@@ -25,7 +25,7 @@ extern "system" {
 struct Handle(Ptr);
 impl Drop for Handle { fn drop(&mut self) { if !self.0.is_null() { unsafe { WinHttpCloseHandle(self.0); } } } }
 /// What a server answers, always over TLS: posts `body`, or only reads.
-fn ask(host: &str, path: &str, body: Option<&str>) -> Option<Vec<u8>> {
+pub fn ask(host: &str, path: &str, body: Option<&str>) -> Option<Vec<u8>> {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let some = |h: Ptr| (!h.is_null()).then_some(Handle(h));
     let (agent, host, path, verb) = (wide(AGENT), wide(host), wide(path), wide(if body.is_some() { "POST" } else { "GET" }));
@@ -100,9 +100,10 @@ fn windows_reads_pictures() {
     assert_eq!(picture(&d), Some((2, vec![0xFF0000, 0x0000FF])));
     assert_eq!(picture(b"<html>"), None);
 }
+/// Text as addresses want it.
+pub fn code(t: &str) -> String { t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect() }
 /// A request to the server; what it refuses says why.
 fn request(fields: &[(&str, &str)]) -> Result<Json, String> {
-    let code = |t: &str| t.bytes().map(|b| if b.is_ascii_alphanumeric() || b"-_.~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") }).collect::<String>();
     let body = fields.iter().map(|(k, v)| format!("{k}={}", code(v))).collect::<Vec<_>>().join("&");
     let answer = ask(HOST, "/dorequest.php", Some(&body)).ok_or(tr("SERVEUR INJOIGNABLE"))?;
     let j = Json::read(&String::from_utf8_lossy(&answer)).ok_or(tr("REPONSE ILLISIBLE"))?;

@@ -1,10 +1,10 @@
 //! Mods: patches laid over a game in memory, never on its file, or whole games that take its place, as most mods of the Mega Drive are.
 //! Beside the game, in the folder of the mods, or from GameBanana.
-use crate::{cart::straight, lang::{say, tr}, ra::Json, zip::{self, Entry}};
+use crate::{cart::straight, delta, lang::{say, tr}, ra::Json, zip::{self, Entry}};
 use std::{fs, path::{Path, PathBuf}};
 
 // ---- Patches ----
-const KINDS: [&str; 3] = ["ips", "bps", "ups"];
+const KINDS: [&str; 5] = ["ips", "bps", "ups", "xdelta", "vcdiff"];
 /// Larger than any game.
 const MOST: u64 = 64 << 20;
 fn is_patch(name: &str) -> bool { name.trim_end().rsplit_once('.').is_some_and(|e| KINDS.contains(&e.1.to_ascii_lowercase().as_str())) }
@@ -13,7 +13,7 @@ fn is_patch(name: &str) -> bool { name.trim_end().rsplit_once('.').is_some_and(|
 fn is_game(name: &str) -> bool { name.trim_end().rsplit_once('.').is_some_and(|e| ["bin", "md", "gen", "smd"].contains(&e.1.to_ascii_lowercase().as_str())) }
 /// Whether it is one: neither a page of text, nor a disc, nor data for the tools of the author.
 fn cartridge(d: &[u8]) -> bool { !zip::disc(d) && straight(d.to_vec()).get(0x100..0x104) == Some(b"SEGA") }
-fn known(d: &[u8]) -> bool { [&b"PATCH"[..], b"BPS1", b"UPS1"].iter().any(|h| d.starts_with(h)) || cartridge(d) }
+fn known(d: &[u8]) -> bool { [&b"PATCH"[..], b"BPS1", b"UPS1", DELTA].iter().any(|h| d.starts_with(h)) || cartridge(d) }
 
 /// The game to play with this mod.
 pub fn play(rom: &[u8], with: Vec<u8>) -> Result<Vec<u8>, String> {
@@ -32,9 +32,13 @@ fn crc(d: &[u8]) -> u32 {
     !d.iter().fold(!0, |c, &b| c >> 8 ^ TABLE[(c as u8 ^ b) as usize])
 }
 
+/// How the patches of xdelta start.
+const DELTA: &[u8] = b"\xD6\xC3\xC4";
 /// The game once changed by a patch.
 pub fn apply(rom: &[u8], patch: &[u8]) -> Result<Vec<u8>, String> {
     if let Some(p) = patch.strip_prefix(b"PATCH") { return ips(rom, p).ok_or(tr("PATCH ILLISIBLE").into()); }
+    // It does not say which game it is for: a wrong one gives a wrong sum.
+    if patch.starts_with(DELTA) { return delta::apply(rom, patch, MOST as usize).ok_or(tr("PATCH ILLISIBLE, OU POUR UN AUTRE JEU").into()); }
     let beat = patch.starts_with(b"BPS1");
     if !beat && !patch.starts_with(b"UPS1") || patch.len() < 16 { return Err(tr("PATCH ILLISIBLE").into()); }
     // Both end with the sums of the game before, the game after, and the patch itself.
@@ -295,6 +299,29 @@ fn told(page: &Json, get: &dyn Fn(&str) -> Option<Vec<u8>>) -> (String, String, 
     (say!("PAR {}   {} TELECHARGEMENTS   {} J'AIME", page.at("_aSubmitter").at("_sName").text(), page.at("_nDownloadCount").num(), page.at("_nLikeCount").num()), text, image)
 }
 
+/// What an archive holds. Zips are read here; the program `tar` of Windows reads the 7z and rar, one file at a time, into memory.
+fn unpacked(data: Vec<u8>, dir: &Path) -> Vec<(String, Vec<u8>)> {
+    if data.starts_with(b"PK") { return zip::files(data, wanted).unwrap_or_default(); }
+    use std::{io::Read, os::windows::process::CommandExt, process::{Command, Stdio}};
+    let file = dir.join(format!("{}.tmp", std::process::id()));
+    if crate::win::write_whole(&file, &data).is_err() { return vec![]; }
+    let tar = |args: &[&str]| -> Option<Vec<u8>> {
+        // Its full path: no other program of that name. No console window.
+        let exe = PathBuf::from(std::env::var_os("SystemRoot")?).join("System32").join("tar.exe");
+        let mut run = Command::new(exe).arg(args[0]).arg(&file).args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000).spawn().ok()?;
+        let mut d = vec![];
+        let read = run.stdout.take()?.take(MOST).read_to_end(&mut d);
+        let _ = run.kill();
+        let _ = run.wait();
+        read.ok().map(|_| d)
+    };
+    let names = tar(&["-tf"]).unwrap_or_default();
+    // Names are patterns there: what could mean something else stands for any letter.
+    let list = String::from_utf8_lossy(&names).lines().filter(|n| wanted(n)).take(40).filter_map(|n| { let p: String = n.chars().map(|c| if c.is_ascii_alphanumeric() || " /._-()".contains(c) { c } else { '?' }).collect(); Some((n.to_string(), tar(&["-xOf", "--", &p])?)) }).collect();
+    let _ = fs::remove_file(&file);
+    list
+}
+
 /// Runs away from the window: every step may take a while. `get`: a page of GameBanana.
 pub fn answer(e: &Entry, dir: &Path, ask: Ask, get: &dyn Fn(&str) -> Option<Vec<u8>>) -> Result<Page, String> {
     let api = |path: &str| get(&format!("/apiv11/{path}")).and_then(|d| Json::read(&String::from_utf8_lossy(&d))).ok_or(tr("GAMEBANANA NE REPOND PAS").to_string());
@@ -322,7 +349,7 @@ pub fn answer(e: &Entry, dir: &Path, ask: Ask, get: &dyn Fn(&str) -> Option<Vec<
             // Only what the antivirus of the site found clean and that holds a patch or a game: the contents are known before any download.
             let list: Vec<_> = page.at("_aFiles").list().iter().filter(|f| f.at("_sAvResult").text() == "clean").filter_map(|f| {
                 let (name, id) = (f.at("_sFile").text(), f.at("_idRow").num());
-                let useful = wanted(name) || name.to_ascii_lowercase().ends_with(".zip") && get(&format!("/apiv11/File/{id}/RawFileList")).is_some_and(|l| String::from_utf8_lossy(&l).lines().any(wanted));
+                let useful = wanted(name) || [".zip", ".7z", ".rar"].iter().any(|k| name.to_ascii_lowercase().ends_with(k)) && get(&format!("/apiv11/File/{id}/RawFileList")).is_some_and(|l| String::from_utf8_lossy(&l).lines().any(wanted));
                 useful.then(|| (say!("{} KO {}", f.at("_nFilesize").num().div_ceil(1024), name), Pick::Ask(Ask::Install(id, which, title.clone(), name.into()))))
             }).collect();
             let (by, text, image) = told(&page, get);
@@ -331,7 +358,7 @@ pub fn answer(e: &Entry, dir: &Path, ask: Ask, get: &dyn Fn(&str) -> Option<Vec<
         }
         Ask::Install(id, which, title, name) => {
             let data = get(&format!("/dl/{id}")).ok_or(tr("GAMEBANANA NE REPOND PAS"))?;
-            let files = if wanted(&name) { vec![(name, data)] } else { zip::files(data, wanted).unwrap_or_default() };
+            let files = if wanted(&name) { vec![(name, data)] } else { unpacked(data, dir) };
             let to = dir.join(e.id());
             if room(dir).is_some_and(|r| r < files.iter().map(|f| f.1.len() as u64).sum::<u64>() + SPARE) { return Err(tr("PAS ASSEZ DE PLACE SUR LE DISQUE DES MODS").into()); }
             // Without its sheet a mod plays all the same.
@@ -378,6 +405,20 @@ mod tests {
         let p = sealed([b"UPS1", &[0x86, 0x88, 0x81, b'b' ^ b'B', 0, 0x83, b'!', 0][..]].concat(), b"abcdef", b"aBcdef!\0");
         assert_eq!(apply(b"abcdef", &p).as_deref(), Ok(&b"aBcdef!\0"[..]));
         assert_eq!(number(&mut &[0x00, 0x80][..]), Some(128));
+    }
+
+    #[test]
+    fn archives_of_windows() {
+        let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("tar.exe");
+        let dir = std::env::temp_dir().join(format!("mk-1601native-7z-{}", std::process::id()));
+        fs::create_dir_all(dir.join("sous dossier")).unwrap();
+        fs::write(dir.join("sous dossier").join("Bleu [v1].ips"), b"PATCHEOF").unwrap();
+        fs::write(dir.join("lis.txt"), b"bonjour").unwrap();
+        let made = std::process::Command::new(tar).current_dir(&dir).args(["-a", "-cf", "a.7z", "sous dossier", "lis.txt"]).status();
+        // Older versions of Windows, and Wine, do without this program.
+        let out = made.is_ok_and(|s| s.success()).then(|| unpacked(fs::read(dir.join("a.7z")).unwrap(), &dir));
+        fs::remove_dir_all(&dir).unwrap();
+        assert!(out.is_none_or(|o| o.len() == 1 && o[0].0.ends_with("Bleu [v1].ips") && o[0].1 == b"PATCHEOF"));
     }
 
     #[test]

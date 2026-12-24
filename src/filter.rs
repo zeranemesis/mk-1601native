@@ -66,12 +66,14 @@ pub struct Filter {
     /// One dot for each column, with two more on each side; then whether each line changed.
     from: Vec<u32>, new: Vec<u32>, changed: Vec<bool>, scale: Vec<(u8, u8)>,
     /// The picture before it is fitted to the window, then after, and what they were made for.
-    big: Vec<u32>, out: Vec<u32>, made: [usize; 6],
+    big: Vec<u32>, out: Vec<u32>, made: [usize; 6], size: (usize, usize),
 }
 
 impl Filter {
     /// Something was drawn over the last picture: the next one is made whole.
     pub fn again(&mut self) { self.made = [0; 6]; }
+    /// The last picture made: its width, height, and dots.
+    pub fn made(&self) -> (usize, usize, &[u32]) { (self.size.0, self.size.1, &self.out) }
     /// The picture at the size of the window, `to`, or as large as 1440 lines: its width, height, and dots.
     pub fn apply(&mut self, kind: u8, s: &Source, to: (usize, usize)) -> (usize, usize, &mut [u32]) {
         let (tw, th) = if to.1 > 1440 { (to.0 * 1440 / to.1, 1440) } else { (to.0.max(1), to.1.max(1)) };
@@ -112,6 +114,7 @@ impl Filter {
             fit(&self.big, (s.w * k, s.h * k), s.h, changed, kind == TUBE, (tw, th), &mut self.out);
             if kind == GRID { grid(&mut self.out, (tw, th), (s.w, s.h)); }
         }
+        self.size = (tw, th);
         (tw, th, &mut self.out)
     }
 }
