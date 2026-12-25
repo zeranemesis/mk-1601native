@@ -1,7 +1,7 @@
 //! mk-1601native: Mega Drive games turned into native code in memory, then run. No emulated processor, nothing of a game on the disk.
 #![windows_subsystem = "windows"]
 #![allow(function_casts_as_integer)]
-mod art; mod asm; mod audio; mod cart; mod cheats; mod console; mod crash; mod delta; mod filter; mod gpu; mod jit; mod lang; mod m68k; mod md; mod mods; mod net; mod png; mod heart; mod master;
+mod art; mod asm; mod audio; mod cart; mod cheats; mod console; mod crash; mod delta; mod filter; mod gpu; mod jit; mod lang; mod late; mod m68k; mod md; mod mods; mod net; mod png; mod heart; mod master;
 mod ports; mod ra; mod sound; mod svp; mod ui; mod vdp; mod win; mod z80; mod zip;
 
 /// Year, month, day, day of the week, hours, minutes, seconds.
@@ -77,6 +77,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--bench", rom, n, out] => bench(rom, n.parse().expect("nombre d'images"), out),
+        ["--window", rom, n, ref rest @ ..] => win::measure(std::path::Path::new(rom), n.parse().unwrap_or(600), rest.first().and_then(|f| f.parse().ok()), rest.contains(&"sync"), rest.contains(&"tot"), rest.contains(&"fixe")),
         // More than a path: spaces not quoted by whoever starts us.
         [] => win::launcher(None),
         _ => win::direct(std::path::Path::new(&args.join(" "))),

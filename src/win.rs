@@ -1,5 +1,5 @@
 //! Minimal Win32 front end: no dependency, and nothing written to the disk but settings, saved games and states.
-use crate::{art::Art, audio::Short, cheats::Cheats, crash, console::{Console, Look, Rewind}, filter::{Filter, How, Source}, gpu::{self, Gpu, Raw}, lang::{self, say, tr}, mods, net::{self, Ra}, ui::{self, Choice, Config, From, Game, Input, Launcher, Order, Pause, Screen}, zip::{Entry, Library}};
+use crate::{art::Art, audio::Short, cheats::Cheats, crash, console::{Console, Look, Rewind}, filter::{Filter, How, Source}, gpu::{self, Gpu, Raw}, late::Late, lang::{self, say, tr}, mods, net::{self, Ra}, ui::{self, Choice, Config, From, Game, Input, Launcher, Order, Pause, Screen}, zip::{Entry, Library}};
 use std::{sync::mpsc::{channel, Receiver}, ffi::c_void, io::Write as _, mem::size_of, path::{Path, PathBuf}, ptr::null, time::{Duration, Instant}};
 
 const RATE: u32 = 48000;
@@ -49,6 +49,7 @@ extern "system" {
 }
 #[link(name = "gdi32")]
 extern "system" {
+    fn GetPixel(dc: Ptr, x: i32, y: i32) -> u32;
     fn StretchDIBits(dc: Ptr, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, bits: Ptr, info: *const Dib, usage: u32, rop: u32) -> i32;
     fn SetStretchBltMode(dc: Ptr, m: i32) -> i32;
     fn PatBlt(dc: Ptr, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32;
@@ -362,6 +363,10 @@ struct Window { hwnd: Ptr, dib: Dib, filter: Filter, /** How pictures are shown;
     gpu: Option<Gpu>, failed: u32, again: u32,
     /// Turns of the screen for the next picture, or 0 to wait with the clock; its rate and when it was read; whether it is followed.
     turns: u32, hz: u32, read: u32, judge: gpu::Judge, follows: bool, last: Instant, sync: bool,
+    /// Once pictures were handed to Windows, nothing else can draw in the window; when the buttons are read.
+    flipped: bool, /** A window over the other one for the usual way, once `flipped`; null without. */ pane: Ptr, late: Late,
+    /// To measure: pictures left, and when each one went; the game is given the rate of the screen, whatever it is.
+    test: Option<(u32, Vec<Instant>)>, fake: bool,
     /** The pointer: hidden, a gun, and parts of a dot it moved. */ hidden: bool, gun: bool, rest: [f32; 2],
     /// Message shown over the picture, and for how many more.
     note: (String, u32),
@@ -378,11 +383,12 @@ impl Window {
         RegisterClassW(&WndClass { style: 3, proc, cls: 0, wnd: 0, inst: null(), icon: null(), cursor: LoadCursorW(null(), 32512 as Ptr), brush: null(), menu: null(), name: class.as_ptr() });
         let hwnd = CreateWindowExW(0, class.as_ptr(), name.as_ptr(), 0x10CF_0000, 100, 100, 1296, 759, null(), null(), null(), null());
         assert!(!hwnd.is_null(), "fenetre refusee par Windows");
-        Window { hwnd, dib, filter: Filter::default(), how: How::default(), curve: true, exact: false, over: vec![], sound: Sound { quick: true, short: None, wave: None, again: 0 }, mixer: Mixer::new(false), voice: vec![], pad: Pad::open(), due: Instant::now(), full: false, place: [0; 4], input: Input::default(), held: 0, repeat: 0, keys: [0; 12], gpu: None, failed: 0, again: 0, turns: 0, hz: 0, read: 0, judge: gpu::Judge::default(), follows: true, last: Instant::now(), sync: true, hidden: false, gun: false, rest: [0.0; 2], note: (String::new(), 0), effect: None, ra: Ra::start(), art: Art::start(config_path().with_file_name("jaquettes")) }
+        Window { hwnd, dib, filter: Filter::default(), how: How::default(), curve: true, exact: false, over: vec![], sound: Sound { quick: true, short: None, wave: None, again: 0 }, mixer: Mixer::new(false), voice: vec![], pad: Pad::open(), due: Instant::now(), full: false, place: [0; 4], input: Input::default(), held: 0, repeat: 0, keys: [0; 12], gpu: None, failed: 0, again: 0, turns: 0, hz: 0, read: 0, judge: gpu::Judge::default(), follows: true, last: Instant::now(), sync: true, flipped: false, pane: null(), late: Late::new(), test: None, fake: false, hidden: false, gun: false, rest: [0.0; 2], note: (String::new(), 0), effect: None, ra: Ra::start(), art: Art::start(config_path().with_file_name("jaquettes")) }
     }
 
     /// Reads messages into `input`; false once the window is closed.
     unsafe fn poll(&mut self, cfg: &mut Config) -> bool {
+        if let Some((left, all)) = &mut self.test { all.push(Instant::now()); if *left == 0 { return false; } *left -= 1; }
         self.input = Input::default();
         lang::set(cfg.lang);
         let mut m: Msg = std::mem::zeroed();
@@ -416,7 +422,7 @@ impl Window {
         self.input.pad = if self.front() { self.pad.new } else { None };
         self.dress(cfg);
         if self.sync != cfg.sync { (self.sync, self.follows, self.failed, self.again) = (cfg.sync, true, 0, 0); }
-        if !self.sync { self.gpu = None; }
+        if !self.sync && !self.flipped { self.gpu = None; }
         true
     }
 
@@ -524,10 +530,15 @@ impl Window {
         let (x, y, w, h) = place(cw, ch, s, self.exact && !menu);
         if w <= 0 || h <= 0 { return; }
         let over = self.note.1 > 0 || self.effect.is_some() || !self.ra.toasts.is_empty();
-        if self.sync && self.failed < 3 {
-            if self.again > 0 { self.again -= 1; } else if self.gpu.is_none() { self.gpu = Gpu::open(self.hwnd, cw as u32, ch as u32, self.turns > 0); if self.gpu.is_none() { (self.failed, self.again) = (self.failed + 1, 60); } }
+        if self.sync && self.failed < 3 || self.flipped {
+            if self.again > 0 { self.again -= 1; } else if self.gpu.is_none() {
+                // Once pictures were handed over, Windows no longer shows those that are copied.
+                self.gpu = Gpu::open(self.hwnd, cw as u32, ch as u32, self.turns > 0).filter(|g| g.flips || !self.flipped);
+                if self.gpu.is_none() { self.lost(); }
+                self.flipped |= self.gpu.as_ref().is_some_and(|g| g.flips);
+            }
         }
-        if !self.sync { self.gpu = None; }
+        if !self.sync && !self.flipped { self.gpu = None; }
         if self.gpu.as_ref().is_some_and(|g| g.able()) {
             // The card does the rest: only what goes over the picture is made at the size of the window.
             let (tw, th) = if h > 1440 { ((w * 1440 / h) as usize, 1440) } else { (w as usize, h as usize) };
@@ -540,8 +551,8 @@ impl Window {
             }
             let (wide, dots) = self.filter.plain(self.how, s);
             let raw = Raw { dots, wide, kind: self.how.kind, cells: (s.w, s.h), curve: self.curve, over: over.then_some((&self.over[..], tw)) };
-            if self.gpu.as_mut().is_some_and(|g| g.finish(&raw, (x, y, w, h), (cw as u32, ch as u32), self.turns)) { self.failed = 0; return; }
-            (self.gpu, self.failed, self.again, self.turns) = (None, self.failed + 1, 60, 0);
+            if self.gpu.as_mut().is_some_and(|g| g.finish(&raw, (x, y, w, h), (cw as u32, ch as u32), self.turns)) { self.shown(); return; }
+            self.lost();
         }
         self.filter.apply(self.how, s, (w as usize, h as usize));
         if over {
@@ -550,23 +561,54 @@ impl Window {
             self.lay(&mut dots, pw);
             self.filter.put(dots);
         }
-        let (pw, ph, dots) = self.filter.made();
+        let (pw, _, dots) = self.filter.made();
         if let Some(g) = &mut self.gpu {
-            if g.show(dots, pw, (x, y, w, h), (cw as u32, ch as u32), self.turns) { self.failed = 0; return; }
+            if g.show(dots, pw, (x, y, w, h), (cw as u32, ch as u32), self.turns) { self.shown(); return; }
             // The card was taken away, or Windows sleeps: the usual way until it is back.
-            (self.gpu, self.failed, self.again, self.turns) = (None, self.failed + 1, 60, 0);
+            self.lost();
         }
+        let (pw, ph, dots) = self.filter.made();
         (self.dib.w, self.dib.h) = (pw as i32, -(ph as i32));
-        let dc = GetDC(self.hwnd);
+        if self.flipped {
+            // Its own top window: Windows draws a child in the picture of its parent, hidden too. WS_EX_NOACTIVATE; WS_POPUP, WS_DISABLED.
+            if self.pane.is_null() { let class = "STATIC\0".encode_utf16().collect::<Vec<u16>>(); self.pane = CreateWindowExW(0x0800_0000, class.as_ptr(), null(), 0x8800_0000, 0, 0, cw, ch, self.hwnd, null(), null(), null()); }
+            let mut at = [0; 2];
+            ClientToScreen(self.hwnd, &mut at);
+            // SWP_SHOWWINDOW, SWP_NOACTIVATE, SWP_NOZORDER.
+            SetWindowPos(self.pane, null(), at[0], at[1], cw, ch, 0x54);
+        }
+        let on = if self.pane.is_null() { self.hwnd } else { self.pane };
+        let dc = GetDC(on);
         SetStretchBltMode(dc, 3);
         StretchDIBits(dc, x, y, w, h, 0, 0, pw as i32, ph as i32, dots.as_ptr().cast(), &self.dib, 0, 0x00CC_0020);
         for (bx, by, bw, bh) in [(0, 0, x, ch), (x + w, 0, cw - x - w, ch), (0, 0, cw, y), (0, y + h, cw, ch - y - h)] {
             if bw > 0 && bh > 0 { PatBlt(dc, bx, by, bw, bh, 0x42); }
         }
-        ReleaseDC(self.hwnd, dc);
+        ReleaseDC(on, dc);
+    }
+    /// No card for now: asked again in a second, then less and less often.
+    fn lost(&mut self) { (self.gpu, self.again, self.failed, self.turns) = (None, 60 << self.failed.min(5), self.failed + 1, 0); }
+    /// The card took a picture.
+    fn shown(&mut self) {
+        self.failed = 0;
+        if !self.pane.is_null() { unsafe { DestroyWindow(std::mem::replace(&mut self.pane, null())); } }
+        if let Some(g) = &self.gpu { self.late.made(g.ready); }
     }
     /// Menus stay sharp, whatever the filter of the games.
     unsafe fn menus(&mut self, s: &Screen) { self.how = How::default(); self.show(&Source { dots: s, stride: ui::PW, sub: 0, left: 0, w: ui::PW, h: ui::PH, scale: &[(1, 1); ui::PH] }); }
+
+    /// Whether a picture of that color can be seen in the middle of the window.
+    unsafe fn seen(&mut self, color: u32) -> bool {
+        let dots = vec![color; ui::PW * ui::PH];
+        self.how = How::default();
+        for _ in 0..3 { self.show(&Source { dots: &dots, stride: ui::PW, sub: 0, left: 0, w: ui::PW, h: ui::PH, scale: &[(1, 1); ui::PH] }); std::thread::sleep(Duration::from_millis(60)); }
+        let mut rc = [0; 4];
+        GetWindowRect(self.hwnd, &mut rc);
+        let dc = GetDC(null());
+        let c = GetPixel(dc, (rc[0] + rc[2]) / 2, (rc[1] + rc[3]) / 2);
+        ReleaseDC(null(), dc);
+        c == (color & 0xFF) << 16 | color & 0xFF00 | color >> 16 & 0xFF
+    }
 
     /// The sound of a picture, with the small sounds of the program over it.
     unsafe fn hear(&mut self, pcm: &[[i16; 2]], volume: u8) {
@@ -581,10 +623,12 @@ impl Window {
     unsafe fn wait(&mut self, period: Duration, sound: bool) {
         // The sound card has its own clock: follow it, so that its queue never runs dry nor overflows.
         let more = if sound { self.sound.ahead() } else { 0.0 };
+        if self.turns > 0 { if let Some(g) = &self.gpu { g.turn(); } }
         let took = self.last.elapsed().as_secs_f64() / period.as_secs_f64();
         if self.turns > 0 {
             // The screen kept the time, unless the window is hidden or the driver does not wait.
             if took < 0.6 { std::thread::sleep(period.mul_f64(1.0 - took)); }
+            self.late.came(took, self.turns);
             if !self.judge.sees(took) { self.follows = false; }
             self.due = Instant::now();
         } else {
@@ -594,11 +638,17 @@ impl Window {
         self.last = Instant::now();
         if self.read == 0 { (self.read, self.hz) = (120, self.rate()); }
         self.read -= 1;
-        let turns = if self.gpu.is_some() && self.follows { gpu::turns(self.hz, 1.0 / period.as_secs_f64()) } else { 0 };
+        let turns = if self.sync && self.gpu.is_some() && self.follows { gpu::turns(self.hz, 1.0 / period.as_secs_f64()) } else { 0 };
         if turns != self.turns { (self.turns, self.judge) = (turns, gpu::Judge::default()); }
         // As the picture keeps the time of the screen, it is the sound that bends: a third of a percent, that no ear tells.
         let pace = if turns > 0 { (self.hz as f64 / turns as f64 * period.as_secs_f64()) as f32 * (1.0 + more as f32 / 300.0) } else { 1.0 };
         self.mixer.step = self.mixer.usual * pace;
+    }
+    /// Then until the last moment to read the buttons, if the screen sets the pace: see `Late`. The next picture is due at its next turn.
+    fn linger(&mut self, period: Duration) {
+        let held = self.turns > 0 && self.gpu.is_some();
+        if held { std::thread::sleep((self.last + self.late.rest(period.as_secs_f64() / self.turns as f64)).saturating_duration_since(Instant::now())); }
+        self.late.reads(held);
     }
 }
 /// The key at a place of the keyboard; beyond 0x100, those of the arrows.
@@ -651,7 +701,8 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
     let mut looks = look(cfg);
     let device = crate::ports::device(&c.rom);
     if let Ok(t) = std::fs::read_to_string(save_path(id, "codes")) { c.cheat(Cheats::read(&t)); }
-    let period = period(c);
+    let hz = if w.fake { w.rate() } else { 0 };
+    let period = if hz > 0 { Duration::from_secs_f64(1.0 / hz as f64) } else { period(c) };
     w.mixer = Mixer::new(c.europe());
     c.look(&looks);
     w.effect = None;
@@ -775,6 +826,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         w.show(&c.screen.source());
         if ahead > 0 { c.take(&now); }
         w.wait(period, usual);
+        if !fast { w.linger(period); }
     };
     w.effect = None;
     w.pointer(Plug::Pads, &c.screen.source());
@@ -821,6 +873,32 @@ fn start(path: &Path) -> Result<(), String> {
         DestroyWindow(w.hwnd);
     }
     Ok(())
+}
+
+/// --window <game> <pictures> [filter] [sync] [tot] [fixe]: as it is played, on the screen; then how regular the pictures were. `fake`: at the rate of the screen,
+/// to try the synchronisation anywhere.
+pub fn measure(path: &Path, n: u32, filter: Option<u8>, fake: bool, early: bool, still: bool) {
+    let e = Entry::from(path);
+    let (mut cfg, mut c) = (read_config(), match open(&e, 0) { Ok(c) => c, Err(why) => return println!("{why}") });
+    unsafe {
+        let mut w = Window::open(&e.name);
+        (w.test, w.fake, cfg.full, cfg.resume) = (Some((n, vec![])), fake, true, false);
+        if let Some(f) = filter { cfg.filter = f; }
+        (w.late.off, w.late.still) = (early, still);
+        play(&mut w, &mut cfg, &mut c, &e, false, From::Start);
+        // The first second starts everything.
+        let all: Vec<f64> = w.test.take().map_or(vec![], |t| t.1).windows(2).skip(60).map(|t| (t[1] - t[0]).as_secs_f64() * 1000.0).collect();
+        let mean = all.iter().sum::<f64>() / all.len().max(1) as f64;
+        let off = |by: f64| all.iter().filter(|t| (*t - mean).abs() > by).count();
+        println!("image={} ecran={} par_image={} moyenne={mean:.2} pire={:.2} ecarts_1ms={} ecarts_5ms={} sur={} son={} avance_son={:.1} {}", match &w.gpu { Some(g) if g.flips => "direct3d_echange", Some(_) => "direct3d_copie", None => "gdi" }, w.hz, w.turns, all.iter().fold(0.0, |a, &b| b.max(a)), off(1.0), off(5.0), all.len(), match (&w.sound.short, &w.sound.wave) { (Some(_), _) => "court", (_, Some(_)) => "ancien", _ => "aucun" }, w.sound.ahead(), w.late);
+        // The card goes away, then comes back: each time, a picture of one color must be on the screen.
+        w.effect = None; w.note.1 = 0; w.ra.toasts.clear();
+        w.lost();
+        let gone = w.seen(0x00C0_4020);
+        w.again = 0;
+        println!("sans_carte={gone} carte_revenue={} {}", w.seen(0x0020_40C0), if w.gpu.is_some() { "carte" } else { "gdi" });
+        DestroyWindow(w.hwnd);
+    }
 }
 
 /// `dir`: a folder or an archive to look into, instead of the usual one.
