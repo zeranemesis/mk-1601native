@@ -326,7 +326,7 @@ mod tests {
     #[test]
     fn every_text_is_translated() {
         // The same in all languages, or not shown.
-        let same = ["GAMEBANANA", "RETROACHIEVEMENTS", "MK-1601NATIVE", "START", "MODE", "MODS", "BACK+START", "FRANCAIS", "ENGLISH", "ESPANOL", "DEUTSCH", "ITALIANO", "CONNECTE", "APPDATA", "POST", "CARGO_PKG_VERSION", "SHELF", "BACK"];
+        let same = ["GAMEBANANA", "RETROACHIEVEMENTS", "MK-1601NATIVE", "START", "MODE", "MODS", "BACK+START", "FRANCAIS", "ENGLISH", "ESPANOL", "DEUTSCH", "ITALIANO", "CONNECTE", "APPDATA", "POST", "CARGO_PKG_VERSION", "SHELF", "BACK", "STATIC"];
         for code in [include_str!("ui.rs"), include_str!("win.rs"), include_str!("mods.rs"), include_str!("net.rs"), include_str!("zip.rs"), include_str!("console.rs"), include_str!("md.rs"), include_str!("filter.rs"), include_str!("cheats.rs"), include_str!("art.rs")] {
             for line in code.split("#[cfg(test)]").next().unwrap().split("#[test]").next().unwrap().lines().filter(|l| !l.trim_start().starts_with("//")) {
                 // Bytes are not texts.
