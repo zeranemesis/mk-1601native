@@ -570,9 +570,12 @@ impl Window {
         let (pw, ph, dots) = self.filter.made();
         (self.dib.w, self.dib.h) = (pw as i32, -(ph as i32));
         if self.flipped {
-            // WS_CHILD, WS_VISIBLE, WS_DISABLED: the mouse goes through it.
-            if self.pane.is_null() { let class = "STATIC\0".encode_utf16().collect::<Vec<u16>>(); self.pane = CreateWindowExW(0, class.as_ptr(), null(), 0x5800_0000, 0, 0, cw, ch, self.hwnd, null(), null(), null()); }
-            else { SetWindowPos(self.pane, null(), 0, 0, cw, ch, 0x14); }
+            // Its own top window: Windows draws a child in the picture of its parent, hidden too. WS_EX_NOACTIVATE; WS_POPUP, WS_DISABLED.
+            if self.pane.is_null() { let class = "STATIC\0".encode_utf16().collect::<Vec<u16>>(); self.pane = CreateWindowExW(0x0800_0000, class.as_ptr(), null(), 0x8800_0000, 0, 0, cw, ch, self.hwnd, null(), null(), null()); }
+            let mut at = [0; 2];
+            ClientToScreen(self.hwnd, &mut at);
+            // SWP_SHOWWINDOW, SWP_NOACTIVATE, SWP_NOZORDER.
+            SetWindowPos(self.pane, null(), at[0], at[1], cw, ch, 0x54);
         }
         let on = if self.pane.is_null() { self.hwnd } else { self.pane };
         let dc = GetDC(on);
