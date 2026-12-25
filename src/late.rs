@@ -13,12 +13,17 @@ pub struct Late {
     /// When the buttons of the picture being made were read; those of the last one; and whether they had waited.
     from: Option<Instant>, read: Option<Instant>, held: bool,
     /// To measure: seconds from the buttons to the screen, in all, and how many pictures.
-    pub sum: (f64, u32),
+    pub sum: (f64, u32), pub missed: u32,
+    /// To compare: the buttons are read at once, as they used to be.
+    pub off: bool,
+}
+impl std::fmt::Display for Late {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result { let ms = 1000.0; write!(f, "touches_ecran={:.1} travail={:.1} marge={:.1} manquees={}", self.sum.0 * ms / self.sum.1.max(1) as f64, self.work * ms, self.spare * ms, self.missed) }
 }
 impl Late {
-    pub fn new() -> Late { Late { work: 0.004, spare: SPARE, calm: 0, trust: 1800, from: None, read: None, held: false, sum: (0.0, 0) } }
+    pub fn new() -> Late { Late { work: 0.004, spare: SPARE, calm: 0, trust: 1800, from: None, read: None, held: false, sum: (0.0, 0), missed: 0, off: false } }
     /// How long to wait, once the screen took a picture that it shows for `period` seconds.
-    pub fn rest(&self, period: f64) -> Duration { Duration::from_secs_f64((period - self.work - self.spare).max(0.0)) }
+    pub fn rest(&self, period: f64) -> Duration { if self.off { Duration::ZERO } else { Duration::from_secs_f64((period - self.work - self.spare).max(0.0)) } }
     /// The buttons are read now, `held`: after that wait.
     pub fn reads(&mut self, held: bool) { (self.from, self.held) = (Some(Instant::now()), held); }
     /// The picture was ready for the screen `at` that moment.
@@ -36,7 +41,7 @@ impl Late {
     }
     fn judge(&mut self, periods: f64, every: u32) {
         // Late by one refresh at least. Longer still, the program was stopped: that says nothing.
-        if (1.0 + 0.5 / every.max(1) as f64..4.0).contains(&periods) { (self.spare, self.calm, self.trust) = ((self.spare + MORE).min(0.030), 0, self.trust.saturating_mul(2)); return; }
+        if (1.0 + 0.5 / every.max(1) as f64..4.0).contains(&periods) { self.missed += 1; (self.spare, self.calm, self.trust) = ((self.spare + MORE).min(0.030), 0, self.trust.saturating_mul(2)); return; }
         self.calm += 1;
         if self.calm >= self.trust { (self.spare, self.calm) = ((self.spare - MORE / 2.0).max(SPARE), 0); }
     }

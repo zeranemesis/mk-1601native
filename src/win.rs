@@ -841,21 +841,22 @@ fn start(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// --window <game> <pictures> [filter] [sync]: as it is played, on the screen; then how regular the pictures were. `fake`: at the rate of the screen,
+/// --window <game> <pictures> [filter] [sync] [tot]: as it is played, on the screen; then how regular the pictures were. `fake`: at the rate of the screen,
 /// to try the synchronisation anywhere.
-pub fn measure(path: &Path, n: u32, filter: Option<u8>, fake: bool) {
+pub fn measure(path: &Path, n: u32, filter: Option<u8>, fake: bool, early: bool) {
     let e = Entry::from(path);
     let (mut cfg, mut c) = (read_config(), match open(&e, 0) { Ok(c) => c, Err(why) => return println!("{why}") });
     unsafe {
         let mut w = Window::open(&e.name);
         (w.test, w.fake, cfg.full, cfg.resume) = (Some((n, vec![])), fake, true, false);
         if let Some(f) = filter { cfg.filter = f; }
+        w.late.off = early;
         play(&mut w, &mut cfg, &mut c, &e, false, From::Start);
         // The first second starts everything.
         let all: Vec<f64> = w.test.take().map_or(vec![], |t| t.1).windows(2).skip(60).map(|t| (t[1] - t[0]).as_secs_f64() * 1000.0).collect();
         let mean = all.iter().sum::<f64>() / all.len().max(1) as f64;
         let off = |by: f64| all.iter().filter(|t| (*t - mean).abs() > by).count();
-        println!("image={} ecran={} par_image={} moyenne={mean:.2} pire={:.2} ecarts_1ms={} ecarts_5ms={} sur={} son={} avance_son={:.1} touches_ecran={:.1}", match &w.gpu { Some(g) if g.flips => "direct3d_echange", Some(_) => "direct3d_copie", None => "gdi" }, w.hz, w.turns, all.iter().fold(0.0, |a, &b| b.max(a)), off(1.0), off(5.0), all.len(), match (&w.sound.short, &w.sound.wave) { (Some(_), _) => "court", (_, Some(_)) => "ancien", _ => "aucun" }, w.sound.ahead(), w.late.sum.0 * 1000.0 / w.late.sum.1.max(1) as f64);
+        println!("image={} ecran={} par_image={} moyenne={mean:.2} pire={:.2} ecarts_1ms={} ecarts_5ms={} sur={} son={} avance_son={:.1} {}", match &w.gpu { Some(g) if g.flips => "direct3d_echange", Some(_) => "direct3d_copie", None => "gdi" }, w.hz, w.turns, all.iter().fold(0.0, |a, &b| b.max(a)), off(1.0), off(5.0), all.len(), match (&w.sound.short, &w.sound.wave) { (Some(_), _) => "court", (_, Some(_)) => "ancien", _ => "aucun" }, w.sound.ahead(), w.late);
         DestroyWindow(w.hwnd);
     }
 }
