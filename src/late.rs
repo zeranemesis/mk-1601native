@@ -14,6 +14,8 @@ pub struct Late {
     calm: u32, trust: u32,
     /// Pictures since the last late one.
     since: u32,
+    /// The last picture took very long.
+    long: bool,
     /// When the buttons of the picture being made were read; those of the last one; and whether they had waited.
     from: Option<Instant>, read: Option<Instant>, held: bool,
     /// To measure: seconds from the buttons to the screen, in all, and how many pictures.
@@ -32,7 +34,7 @@ impl std::fmt::Display for Late {
     }
 }
 impl Late {
-    pub fn new() -> Late { Late { work: 0.004, spare: SPARE, calm: 0, trust: 1800, since: ALONE, from: None, read: None, held: false, sum: (0.0, 0), missed: 0, off: false, still: false } }
+    pub fn new() -> Late { Late { work: 0.004, spare: SPARE, calm: 0, trust: 1800, since: ALONE, long: false, from: None, read: None, held: false, sum: (0.0, 0), missed: 0, off: false, still: false } }
     /// How long to wait, once the screen took a picture that it shows for `period` seconds.
     pub fn rest(&self, period: f64) -> Duration { if self.off { Duration::ZERO } else { Duration::from_secs_f64((period - self.work - self.spare).max(0.0)) } }
     /// The buttons are read now, `held`: after that wait.
@@ -44,8 +46,8 @@ impl Late {
         self.took(at.saturating_duration_since(from).as_secs_f64());
     }
     fn took(&mut self, t: f64) {
-        // Longer, the program was stopped or was starting: the next pictures will not take as much.
-        if t > 0.050 { return; }
+        // Longer, once: the program was stopped or was starting, and the next pictures will not take as much. Twice in a row, the PC is that slow.
+        if !std::mem::replace(&mut self.long, t > 0.050) && t > 0.050 { return; }
         let t = t.min(0.020);
         self.work = t.max(self.work + (t - self.work) / 128.0);
     }
@@ -81,6 +83,8 @@ fn buttons_wait_no_longer_than_they_can() {
     let was = rest(&l);
     l.took(0.300);
     assert_eq!(rest(&l), was);
+    l.took(0.300);
+    assert_eq!(rest(&l), 0.0);
     l.took(0.020);
     assert_eq!(rest(&l), 0.0);
     assert!(l.to_string().starts_with("touches_ecran=inconnu "));
