@@ -1,11 +1,13 @@
 //! The picture given to the graphics card, which shows it exactly when the screen starts again: no tearing, no uneven steps.
 //! Direct3D 9, there since Windows Vista and on every PC. When it fails, whoever asks draws as before.
 //! The filters are small programs of the card, made from `tube.hlsl` by a part of Windows.
-use std::{ffi::c_void, ptr::{null, null_mut}, sync::OnceLock};
+use std::{ffi::c_void, ptr::{null, null_mut}, sync::OnceLock, time::Instant};
 
 type Ptr = *const c_void;
 #[link(name = "kernel32")]
 extern "system" { fn LoadLibraryA(name: *const u8) -> Ptr; fn GetProcAddress(m: Ptr, name: *const u8) -> Ptr; }
+#[link(name = "user32")]
+extern "system" { fn MonitorFromWindow(h: Ptr, how: u32) -> Ptr; }
 
 /// Calls function `n` of a COM object.
 macro_rules! com { ($o:expr, $n:literal $(, $a:expr => $t:ty)*) => {{ let o: Ptr = $o; let f: unsafe extern "system" fn(Ptr $(, $t)*) -> i32 = std::mem::transmute(*(*(o as *const *const Ptr)).add($n)); f(o $(, $a)*) }} }
@@ -51,7 +53,7 @@ struct Present { w: u32, h: u32, format: u32, count: u32, many: u32, quality: u3
 struct Locked { pitch: i32, dots: *mut u8 }
 
 // The order matters: the surfaces go before the device, and the device before what made it.
-pub struct Gpu { up: Com, on: Com, size: (u32, u32), /** The picture and what goes over it, with their sizes; then the programs. */ sheets: [(Com, (u32, u32)); 2], made: Vec<Com>, device: Com, _maker: Com, now: Present }
+pub struct Gpu { up: Com, on: Com, size: (u32, u32), /** The picture and what goes over it, with their sizes; then the programs. */ sheets: [(Com, (u32, u32)); 2], made: Vec<Com>, device: Com, _maker: Com, now: Present, /** Pictures are handed to Windows, not copied. */ pub flips: bool, /** When the last picture was ready to be shown. */ pub ready: Instant }
 impl Gpu {
     /// For a window `w` x `h` inside. `wait`: each picture waits for the screen.
     pub unsafe fn open(window: Ptr, w: u32, h: u32, wait: bool) -> Option<Gpu> {
@@ -62,10 +64,19 @@ impl Gpu {
         let mut maker = null();
         if create(32, &mut maker) < 0 || maker.is_null() { return None; }
         let maker = Com(maker);
-        let mut now = Present { w, h, format: 22, count: 1, many: 0, quality: 0, swap: 1, window, windowed: 1, depth: 0, depth_format: 0, flags: 0, rate: 0, wait: if wait { 1 } else { 0x8000_0000 } };
+        // The card and the screen that hold the window: their turns are those waited for.
+        let at = MonitorFromWindow(window, 2);
+        let monitor: unsafe extern "system" fn(Ptr, u32) -> Ptr = std::mem::transmute(*(*(maker.0 as *const *const Ptr)).add(15));
+        let which = (0..com!(maker.0, 4) as u32).find(|&k| monitor(maker.0, k) == at).unwrap_or(0);
+        // Two pictures that change places with the desktop's, one turn sooner than a copy; Windows Vista only copies.
+        let mut now = Present { w, h, format: 22, count: 2, many: 0, quality: 0, swap: 5, window, windowed: 1, depth: 0, depth_format: 0, flags: 0, rate: 0, wait: if wait { 1 } else { 0x8000_0000 } };
         let mut device = null();
         // The usual card; what little is drawn needs nothing of it. It leaves the window and the numbers of the processor alone.
-        if com!(maker.0, 20, 0 => u32, 1 => u32, window => Ptr, 0x20 | 0x800 | 2 => u32, &mut now => *mut Present, null() => Ptr, &mut device => *mut Ptr) < 0 || device.is_null() { return None; }
+        let make = |now: &mut Present, device: &mut Ptr| com!(maker.0, 20, which => u32, 1 => u32, window => Ptr, 0x20 | 0x800 | 2 => u32, now => *mut Present, null() => Ptr, device => *mut Ptr) >= 0 && !device.is_null();
+        if !make(&mut now, &mut device) {
+            (now.w, now.h, now.count, now.swap) = (w, h, 1, 1);
+            if !make(&mut now, &mut device) { return None; }
+        }
         let device = Com(device);
         // One picture ahead at most: the pads answer sooner.
         com!(device.0, 126, 1 => u32);
@@ -77,7 +88,7 @@ impl Gpu {
             if r < 0 || new.is_null() { made.clear(); break; }
             made.push(Com(new));
         }
-        Some(Gpu { up: Com(null()), on: Com(null()), size: (0, 0), sheets: [(Com(null()), (0, 0)), (Com(null()), (0, 0))], made, device, _maker: maker, now })
+        Some(Gpu { up: Com(null()), on: Com(null()), size: (0, 0), sheets: [(Com(null()), (0, 0)), (Com(null()), (0, 0))], made, device, _maker: maker, flips: now.swap == 5, now, ready: Instant::now() })
     }
     /// The window or the way to wait changed.
     unsafe fn fit(&mut self, w: u32, h: u32, wait: bool) -> bool {
@@ -88,6 +99,8 @@ impl Gpu {
         (self.now.w, self.now.h, self.now.wait) = (w, h, wait);
         com!(self.device.0, 132, &mut self.now => *mut Present, null() => Ptr) >= 0
     }
+    /// Until the screen starts another turn.
+    pub unsafe fn turn(&self) { com!(self.device.0, 124, 0 => u32); }
     /// The card can finish pictures by itself.
     pub fn able(&self) -> bool { self.made.len() == PROGRAMS.len() }
     /// Gives dots to the card, `k`: the picture or what goes over it.
@@ -117,7 +130,7 @@ impl Gpu {
         let known = [[p.wide as f32, (p.dots.len() / p.wide) as f32, dw, dh], [p.cells.0 as f32, p.cells.1 as f32, 0.0, 0.0], [p.curve as u8 as f32, 0.0, 0.0, 0.0f32]];
         let program = match p.kind { 3 => 2, crate::filter::GLOW => 3, _ => 1 };
         let d = self.device.0;
-        for _ in 0..times.max(1) {
+        for k in 0..times.max(1) {
             if com!(d, 43, 0 => u32, null() => Ptr, 1 => u32, 0 => u32, 0.0 => f32, 0 => u32) < 0 || com!(d, 41) < 0 { return false; }
             com!(d, 57, 22 => u32, 1 => u32);
             com!(d, 57, 7 => u32, 0 => u32);
@@ -129,13 +142,15 @@ impl Gpu {
             com!(d, 92, self.made[0].0 => Ptr);
             com!(d, 109, 0 => u32, known.as_ptr().cast() => Ptr, 3 => u32);
             let mut r = 0;
-            for k in 0..1 + p.over.is_some() as usize {
-                com!(d, 57, 27 => u32, k as u32 => u32);
-                com!(d, 65, 0 => u32, self.sheets[k].0.0 => Ptr);
-                com!(d, 107, self.made[if k == 0 { program } else { OVER }].0 => Ptr);
+            for n in 0..1 + p.over.is_some() as usize {
+                com!(d, 57, 27 => u32, n as u32 => u32);
+                com!(d, 65, 0 => u32, self.sheets[n].0.0 => Ptr);
+                com!(d, 107, self.made[if n == 0 { program } else { OVER }].0 => Ptr);
                 r |= com!(d, 83, 5 => u32, 2 => u32, corners.as_ptr().cast() => Ptr, 20 => u32);
             }
-            if com!(d, 42) < 0 || r < 0 || com!(d, 17, null() => Ptr, null() => Ptr, null() => Ptr, null() => Ptr) < 0 { return false; }
+            if com!(d, 42) < 0 || r < 0 { return false; }
+            if k == 0 { self.ready = Instant::now(); }
+            if com!(d, 17, null() => Ptr, null() => Ptr, null() => Ptr, null() => Ptr) < 0 { return false; }
         }
         true
     }
@@ -161,7 +176,7 @@ impl Gpu {
         if com!(self.device.0, 30, self.up.0 => Ptr, null() => Ptr, self.on.0 => Ptr, null() => Ptr) < 0 { return false; }
         let (x, y, dw, dh) = place;
         let to = [x, y, x + dw, y + dh];
-        for _ in 0..times.max(1) {
+        for k in 0..times.max(1) {
             let mut back = null();
             if com!(self.device.0, 18, 0 => u32, 0 => u32, 0 => u32, &mut back => *mut Ptr) < 0 { return false; }
             let back = Com(back);
@@ -169,6 +184,7 @@ impl Gpu {
             // As it is, or smoothed if the size differs.
             if com!(self.device.0, 34, self.on.0 => Ptr, null() => Ptr, back.0 => Ptr, &to => *const [i32; 4], if (dw as u32, dh as u32) == size { 1 } else { 2 } => u32) < 0 { return false; }
             drop(back);
+            if k == 0 { self.ready = Instant::now(); }
             if com!(self.device.0, 17, null() => Ptr, null() => Ptr, null() => Ptr, null() => Ptr) < 0 { return false; }
         }
         true

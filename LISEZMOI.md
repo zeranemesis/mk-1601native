@@ -42,7 +42,7 @@ Réglages, IMAGE. Filtres, trames et largeur sont coupés au départ, pour garde
   la suite du décor, un ancien décor, ou des personnages qui apparaissent d'un coup. JEUX CONNUS ne l'applique qu'à ceux signalés comme
   marchant ainsi (Streets of Rage, Thunder Force IV, World of Illusion). Il vaut mieux le régler jeu par jeu.
 - PIXELS ENTIERS : image un peu plus petite, dont tous les points ont la même taille.
-- RYTHME, SUIT L'ECRAN : l'image passe par la carte graphique (Direct3D 9), au rythme exact de l'écran : ni déchirure, ni à-coup.
+- RYTHME, SUIT L'ECRAN : l'image passe par la carte graphique (Direct3D 9), au rythme exact de l'écran : ni déchirure, ni à-coup. Les touches sont alors lues au dernier moment avant l'affichage.
   Il s'adapte tout seul aux écrans dont la fréquence ne va pas avec le jeu, et SIMPLE revient à l'ancien affichage.
 
 ## En cas de plantage
@@ -123,7 +123,7 @@ ni du Z80, ni de la puce SVP de Virtua Racing.
 | `console.rs`, `filter.rs`, `ui.rs`, `win.rs`, `zip.rs`, `png.rs` | états, filtres, menus, fenêtre, archives, images |
 | `ports.rs` | adaptateurs à 4 manettes, souris, pistolets |
 | `heart.rs`, `master.rs` | boîtier HeartBeat ; jeux Master System sur cartouche Mega Drive |
-| `gpu.rs`, `tube.hlsl`, `audio.rs` | carte graphique et ses filtres ; son à délai court |
+| `gpu.rs`, `tube.hlsl`, `late.rs`, `audio.rs` | carte graphique et ses filtres ; moment où les touches sont lues ; son à délai court |
 | `art.rs`, `crash.rs`, `delta.rs` | jaquettes ; rapport de plantage ; patchs xdelta |
 | `cheats.rs` | codes Game Genie et Action Replay |
 | `lang.rs` | textes en cinq langues |

@@ -10,3 +10,9 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --release --no-fail-fast -- --nocapture
       - run: cargo build --release
+      # No game here: a small program of ours stands for one.
+      - name: Fenetre
+        shell: bash
+        run: |
+          python tests/demo.py ../demo.md
+          for f in '0 sync' '3 sync'; do echo "== filtre $f"; target/release/mk-1601native.exe --window ../demo.md 900 $f | tee f.txt; grep -q '^image=direct3d' f.txt; done
