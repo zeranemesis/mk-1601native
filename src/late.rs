@@ -43,7 +43,12 @@ impl Late {
         self.read = Some(from);
         self.took(at.saturating_duration_since(from).as_secs_f64());
     }
-    fn took(&mut self, t: f64) { self.work = t.max(self.work + (t - self.work) / 256.0); }
+    fn took(&mut self, t: f64) {
+        // Longer, the program was stopped or was starting: the next pictures will not take as much.
+        if t > 0.050 { return; }
+        let t = t.min(0.020);
+        self.work = t.max(self.work + (t - self.work) / 128.0);
+    }
     /// The screen took it, `periods` after the one before; it shows each one `every` times.
     pub fn came(&mut self, periods: f64, every: u32) {
         let Some(read) = self.read.take() else { return };
@@ -72,7 +77,10 @@ fn buttons_wait_no_longer_than_they_can() {
     // One slow picture is remembered for a while, and a very slow PC does not wait at all.
     l.took(0.006);
     for _ in 0..30 { l.took(0.001); }
-    assert!(rest(&l) < 0.0075);
+    assert!(rest(&l) < 0.008);
+    let was = rest(&l);
+    l.took(0.300);
+    assert_eq!(rest(&l), was);
     l.took(0.020);
     assert_eq!(rest(&l), 0.0);
     assert!(l.to_string().starts_with("touches_ecran=inconnu "));
