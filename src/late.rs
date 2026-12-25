@@ -20,6 +20,8 @@ pub struct Late {
     pub sum: (f64, u32), pub missed: u32,
     /// To compare: the buttons are read at once, as they used to be.
     pub off: bool,
+    /// To compare: late pictures do not change the time kept free.
+    pub still: bool,
 }
 impl std::fmt::Display for Late {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
@@ -30,7 +32,7 @@ impl std::fmt::Display for Late {
     }
 }
 impl Late {
-    pub fn new() -> Late { Late { work: 0.004, spare: SPARE, calm: 0, trust: 1800, since: ALONE, from: None, read: None, held: false, sum: (0.0, 0), missed: 0, off: false } }
+    pub fn new() -> Late { Late { work: 0.004, spare: SPARE, calm: 0, trust: 1800, since: ALONE, from: None, read: None, held: false, sum: (0.0, 0), missed: 0, off: false, still: false } }
     /// How long to wait, once the screen took a picture that it shows for `period` seconds.
     pub fn rest(&self, period: f64) -> Duration { if self.off { Duration::ZERO } else { Duration::from_secs_f64((period - self.work - self.spare).max(0.0)) } }
     /// The buttons are read now, `held`: after that wait.
@@ -52,7 +54,7 @@ impl Late {
         // Late by one refresh at least. Longer still, the program was stopped: that says nothing.
         if (1.0 + 0.5 / every.max(1) as f64..4.0).contains(&periods) {
             self.missed += 1;
-            if std::mem::take(&mut self.since) < ALONE { (self.spare, self.calm, self.trust) = ((self.spare + MORE).min(0.030), 0, (self.trust * 2).min(7200)); }
+            if std::mem::take(&mut self.since) < ALONE && !self.still { (self.spare, self.calm, self.trust) = ((self.spare + MORE).min(0.030), 0, (self.trust * 2).min(7200)); }
             return;
         }
         self.since = self.since.saturating_add(1);

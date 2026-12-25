@@ -875,16 +875,16 @@ fn start(path: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// --window <game> <pictures> [filter] [sync] [tot]: as it is played, on the screen; then how regular the pictures were. `fake`: at the rate of the screen,
+/// --window <game> <pictures> [filter] [sync] [tot] [fixe]: as it is played, on the screen; then how regular the pictures were. `fake`: at the rate of the screen,
 /// to try the synchronisation anywhere.
-pub fn measure(path: &Path, n: u32, filter: Option<u8>, fake: bool, early: bool) {
+pub fn measure(path: &Path, n: u32, filter: Option<u8>, fake: bool, early: bool, still: bool) {
     let e = Entry::from(path);
     let (mut cfg, mut c) = (read_config(), match open(&e, 0) { Ok(c) => c, Err(why) => return println!("{why}") });
     unsafe {
         let mut w = Window::open(&e.name);
         (w.test, w.fake, cfg.full, cfg.resume) = (Some((n, vec![])), fake, true, false);
         if let Some(f) = filter { cfg.filter = f; }
-        w.late.off = early;
+        (w.late.off, w.late.still) = (early, still);
         play(&mut w, &mut cfg, &mut c, &e, false, From::Start);
         // The first second starts everything.
         let all: Vec<f64> = w.test.take().map_or(vec![], |t| t.1).windows(2).skip(60).map(|t| (t[1] - t[0]).as_secs_f64() * 1000.0).collect();

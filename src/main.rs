@@ -77,7 +77,7 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["--bench", rom, n, out] => bench(rom, n.parse().expect("nombre d'images"), out),
-        ["--window", rom, n, ref rest @ ..] => win::measure(std::path::Path::new(rom), n.parse().unwrap_or(600), rest.first().and_then(|f| f.parse().ok()), rest.contains(&"sync"), rest.contains(&"tot")),
+        ["--window", rom, n, ref rest @ ..] => win::measure(std::path::Path::new(rom), n.parse().unwrap_or(600), rest.first().and_then(|f| f.parse().ok()), rest.contains(&"sync"), rest.contains(&"tot"), rest.contains(&"fixe")),
         // More than a path: spaces not quoted by whoever starts us.
         [] => win::launcher(None),
         _ => win::direct(std::path::Path::new(&args.join(" "))),
