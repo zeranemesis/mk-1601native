@@ -1,6 +1,6 @@
 //! Launcher, pause menu, saved states, achievements and settings.
 //! Nothing here depends on Windows, so that every screen can be drawn and tested anywhere.
-use crate::{cheats::{Cheats, Code}, filter::{blend, share, Source, NAMES}, lang::{self, say, tr}, mods::{self, Ask, Page as Mods, Pick}, ra::Book, zip::{Entry, KINDS}};
+use crate::{filter::{blend, share, Source, NAMES}, lang::{self, say, tr}, mods::{self, Ask, Page as Mods, Pick}, pause::{Board, Wish}, zip::{Entry, KINDS}};
 use std::{collections::HashMap, path::{Path, PathBuf}};
 
 pub const W: usize = 640;
@@ -113,43 +113,45 @@ pub struct Input {
     pub up: bool, pub down: bool, pub left: bool, pub right: bool, pub ok: bool, pub back: bool, pub menu: bool,
     pub page_up: bool, pub page_down: bool, pub erase: bool, /** Opens the menu, and closes it from anywhere. */ pub f1: bool,
     pub text: String,
+    /// Where the mouse went, in 640ths of the height of the picture; its left button, then its right one.
+    pub mouse: Option<(f32, f32)>, pub click: bool, pub away: bool,
     /// Last key pressed, as a Windows virtual key; last button of a pad, 1 for those unlike the Xbox, and its number.
     pub key: Option<u16>, pub pad: Option<(u8, u8)>,
 }
 
 /// Buttons in the order of the consoles, from the lowest bit up.
-pub const BUTTONS: [&str; 12] = ["A", "B", "C", "X", "Y", "Z", "START", "MODE", "DROITE", "GAUCHE", "HAUT", "BAS"];
+pub const BUTTONS: [&str; 12] = ["A", "B", "C", "X", "Y", "Z", "Start", "Mode", "Droite", "Gauche", "Haut", "Bas"];
 pub type Keys = [u16; 12];
 /// Places on the keyboard, whatever is printed on the keys.
 pub const PLACES: Keys = [0x2C, 0x2D, 0x2E, 0x1E, 0x1F, 0x20, 0x1C, 0x2A, 0x14D, 0x14B, 0x148, 0x150];
 
-fn key_name(k: u16) -> String {
+pub fn key_name(k: u16) -> String {
     match k {
         0x30..=0x39 | 0x41..=0x5A => (k as u8 as char).to_string(),
-        0x60..=0x69 => say!("PAVE {}", k - 0x60), 0x70..=0x7B => format!("F{}", k - 0x6F),
-        0x0D => tr("ENTREE").into(), 0x10 => tr("MAJ").into(), 0x11 => tr("CTRL").into(), 0x12 => "ALT".into(), 0x20 => tr("ESPACE").into(), 0x09 => "TAB".into(), 0x08 => tr("RETOUR").into(),
-        0x25 => tr("GAUCHE").into(), 0x26 => tr("HAUT").into(), 0x27 => tr("DROITE").into(), 0x28 => tr("BAS").into(),
-        _ => say!("TOUCHE {}", k),
+        0x60..=0x69 => say!("Pavé {}", k - 0x60), 0x70..=0x7B => format!("F{}", k - 0x6F),
+        0x0D => tr("Entrée").into(), 0x10 => tr("Maj").into(), 0x11 => tr("Ctrl").into(), 0x12 => "Alt".into(), 0x20 => tr("Espace").into(), 0x09 => "Tab".into(), 0x08 => tr("Retour").into(),
+        0x25 => tr("Gauche").into(), 0x26 => tr("Haut").into(), 0x27 => tr("Droite").into(), 0x28 => tr("Bas").into(),
+        _ => say!("Touche {}", k),
     }
 }
 
 /// Choices of the settings: what they say, and what they do.
 /// Clocks for each one of the 68000: fewer make it faster, against the slowdowns of the games.
-pub const CPU: [(&str, u32); 4] = [("D'ORIGINE", 7), ("X1,4 (MOINS DE RALENTIS)", 5), ("X1,75", 4), ("X2,3", 3)];
+pub const CPU: [(&str, u32); 4] = [("D'origine", 7), ("×1,4", 5), ("×1,75", 4), ("×2,3", 3)];
 /// In the order of `Console::place`.
-pub const PLACE: [&str; 4] = ["CELLE DU JEU", "USA (60 HZ)", "JAPON (60 HZ)", "EUROPE (50 HZ)"];
-pub const AHEAD: [&str; 4] = ["D'ORIGINE", "1 IMAGE PLUS TOT", "2 IMAGES PLUS TOT", "3 IMAGES PLUS TOT"];
-pub const CHIP: [&str; 3] = ["COMME LA CONSOLE", "MODELE 1 (RUGUEUX)", "CLAIR"];
-pub const WIDE: [&str; 3] = ["D'ORIGINE", "16:9, JEUX CONNUS", "16:9, TOUS LES JEUX"];
+pub const PLACE: [&str; 4] = ["Celle du jeu", "USA (60 Hz)", "Japon (60 Hz)", "Europe (50 Hz)"];
+pub const AHEAD: [&str; 4] = ["D'origine", "1 image plus tôt", "2 images plus tôt", "3 images plus tôt"];
+pub const CHIP: [&str; 3] = ["Comme la console", "Modèle 1 (rugueux)", "Clair"];
+pub const WIDE: [&str; 3] = ["D'origine", "16:9, jeux connus", "16:9, tous les jeux"];
 /// For the smooth edges, in 4ths.
-pub const FORCE: [&str; 4] = ["LEGER", "MOYEN", "FORT", "TOTAL"];
+pub const FORCE: [&str; 4] = ["Léger", "Moyen", "Fort", "Total"];
 /// How far a stick goes before it counts, in 32768ths.
-pub const DEAD: [(&str, i32); 4] = [("PETITE", 7000), ("MOYENNE", 12000), ("GRANDE", 18000), ("TRES GRANDE", 25000)];
+pub const DEAD: [(&str, i32); 4] = [("Petite", 7000), ("Moyenne", 12000), ("Grande", 18000), ("Très grande", 25000)];
 /// Buttons of a pad of the Xbox, by their number in `Input::pad`.
-pub const XBOX: [&str; 16] = ["CROIX HAUT", "CROIX BAS", "CROIX GAUCHE", "CROIX DROITE", "START", "BACK", "STICK G", "STICK D", "LB", "RB", "LT", "RT", "A", "B", "X", "Y"];
+pub const XBOX: [&str; 16] = ["Croix haut", "Croix bas", "Croix gauche", "Croix droite", "Start", "Back", "Stick gauche", "Stick droit", "LB", "RB", "LT", "RT", "A", "B", "X", "Y"];
 /// Those used when nothing is chosen: of the Xbox, then of any other pad.
 pub const USUAL: [Buttons; 2] = [[14, 12, 13, 8, 15, 9, 4, 5], [0, 1, 2, 4, 3, 5, 9, 8]];
-pub const PLAYERS: [&str; 4] = ["JOUEUR 1", "JOUEUR 2", "JOUEUR 3", "JOUEUR 4"];
+pub const PLAYERS: [&str; 4] = ["Joueur 1", "Joueur 2", "Joueur 3", "Joueur 4"];
 pub const FAST: [u32; 3] = [2, 4, 8];
 /// An achievement won that the server does not know yet: player, number, hash of the game, and when.
 #[derive(Clone, PartialEq)]
@@ -271,6 +273,12 @@ impl Config {
     pub fn write_own(&self) -> Option<String> { self.all_games.as_ref().map(|_| self.tuned()) }
     /// From here on, what changes is for one game only, which starts with `kept`.
     pub fn enter(&mut self, kept: &str) { if self.all_games.is_none() { self.all_games = Some(Box::new(self.clone())); } self.add(kept); }
+    /// As at first, but for the keys, the folders and the account.
+    pub fn reset(&mut self) {
+        let (d, keys, pads, auto) = (Config::default(), self.keys, self.pads, self.auto);
+        own!(self, d);
+        (self.keys, self.pads, self.auto, self.volume, self.sync, self.covers, self.quick, self.resume) = (keys, pads, auto, d.volume, d.sync, d.covers, d.quick, d.resume);
+    }
     /// Back to the settings of all games.
     pub fn leave(&mut self) { if let Some(g) = self.all_games.take() { own!(self, g); } }
 }
@@ -279,234 +287,6 @@ fn step(at: usize, n: usize, i: &Input) -> usize {
     if n == 0 { return 0; }
     if i.down { (at + 1) % n } else if i.up { (at + n - 1) % n } else { at }
 }
-/// `at`, one step further or back among `n`.
-fn turn(at: u8, n: usize, back: bool) -> u8 { ((at as usize + if back { n - 1 } else { 1 }) % n) as u8 }
-
-/// Settings shared by the launcher and the pause menu.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Page { Settings, Image, Sound, Game, Controls, Program, Keys, Pad, Account, Help, /** For the launcher to show. */ Folder, Disk }
-/// A line of the settings.
-#[derive(Clone, Copy, PartialEq, Debug)]
-enum Set {
-    To(Page), Own, Reset, Full, Volume, Filter, Force, Curve, Melt, Exact, Wide, Sync, Tint, All, Chip, Fm, Psg, Dac, Quick, Cpu, Ahead, Fast, Place, Resume, Six, Second, Mouse, Dead, Covers, Lang,
-}
-use Set::*;
-struct Settings { /** In the launcher. */ home: bool, page: Page, at: usize, /** Pages behind this one. */ under: Vec<(Page, usize)>, waiting: bool, /** The kind of the last pad used. */ kind: usize, user: String, pass: String }
-/// The other keys, on the keyboard and on the pad.
-pub const HELP: [(&str, &str); 12] = [("MENU", "F1 OU ECHAP"), ("PLEIN ECRAN", "F11"), ("SAUVER L'ETAT", "F5"), ("CHARGER L'ETAT", "F7"), ("AVANCE RAPIDE", "TENIR TAB"),
-    ("REVENIR EN ARRIERE", "TENIR RETOUR"), ("RALENTI", "F8"), ("IMAGE PAR IMAGE", "F9"), ("CAPTURE D'ECRAN", "F12"), ("MANETTE: MENU", "BACK+START"), ("MANETTE: RAPIDE", "GACHETTE DROITE"), ("MANETTE: REVENIR", "GACHETTE GAUCHE")];
-
-impl Settings {
-    fn new(home: bool) -> Settings { Settings { home, page: Page::Settings, at: 0, under: vec![], waiting: false, kind: 0, user: String::new(), pass: String::new() } }
-    /// Straight to the controls.
-    fn controls() -> Settings { let mut p = Settings::new(false); p.at = p.lines(Page::Settings).iter().position(|l| *l == To(Page::Controls)).unwrap(); p.open(Page::Controls); p }
-    /// Lines of a page; none for those with a look of their own.
-    fn lines(&self, page: Page) -> &'static [Set] {
-        match page {
-            Page::Settings if self.home => &[To(Page::Image), To(Page::Sound), To(Page::Game), To(Page::Controls), To(Page::Program), To(Page::Account), To(Page::Folder), To(Page::Disk), Reset],
-            Page::Settings => &[Own, To(Page::Image), To(Page::Sound), To(Page::Game), To(Page::Controls), To(Page::Program), To(Page::Account), Reset],
-            Page::Image => &[Filter, Force, Curve, Melt, Wide, Exact, Tint, All, Sync],
-            Page::Sound => &[Volume, Chip, Fm, Psg, Dac, Quick],
-            Page::Game => &[Resume, Cpu, Ahead, Fast, Place],
-            Page::Controls => &[To(Page::Pad), To(Page::Keys), Six, Dead, Second, Mouse, To(Page::Help)],
-            Page::Program => &[Full, Lang, Covers],
-            _ => &[],
-        }
-    }
-    fn open(&mut self, page: Page) { self.under.push((self.page, self.at)); (self.page, self.at) = (page, 0); }
-    /// True when there is no page behind.
-    fn back(&mut self) -> bool { match self.under.pop() { Some((page, at)) => { (self.page, self.at) = (page, at); false } None => true } }
-    /// Changes what the line `what` says: `less` goes back, `ok` goes round.
-    fn change(&mut self, what: Set, c: &mut Config, less: bool, ok: bool) {
-        let loud = |v: &mut u8| *v = if less { v.saturating_sub(1) } else if ok && *v == 10 { 0 } else { (*v + 1).min(10) };
-        match what {
-            Own => if c.all_games.is_some() { c.leave(); } else { c.enter(""); },
-            Full => c.full = !c.full, Sync => c.sync = !c.sync, Tint => c.tint = !c.tint, All => c.all = !c.all, Six => c.six = !c.six, Mouse => c.mouse = !c.mouse, Covers => c.covers = !c.covers,
-            Curve => c.curve = !c.curve, Melt => c.melt = !c.melt, Exact => c.exact = !c.exact, Quick => c.quick = !c.quick, Resume => c.resume = !c.resume,
-            Volume => loud(&mut c.volume), Fm => loud(&mut c.fm), Psg => loud(&mut c.psg), Dac => loud(&mut c.dac),
-            Filter => c.filter = turn(c.filter, NAMES.len(), less), Force => c.force = turn(c.force, FORCE.len(), less), Wide => c.wide = turn(c.wide, WIDE.len(), less), Chip => c.chip = turn(c.chip, CHIP.len(), less),
-            Cpu => c.cpu = turn(c.cpu, CPU.len(), less), Ahead => c.ahead = turn(c.ahead, AHEAD.len(), less), Fast => c.fast = turn(c.fast, FAST.len(), less), Place => c.place = turn(c.place, PLACE.len(), less),
-            Second => c.second = turn(c.second, PLAYERS.len(), less), Dead => c.dead = turn(c.dead, DEAD.len(), less), Lang => c.lang = turn(c.lang, lang::NAMES.len(), less),
-            Reset if ok => {
-                let new = Config::default();
-                let (keys, pads) = (c.keys, c.pads);
-                own!(c, new);
-                (c.keys, c.pads, c.volume, c.sync, c.covers, c.quick, c.resume) = (keys, pads, new.volume, new.sync, new.covers, new.quick, new.resume);
-            }
-            To(page) if ok => { if page == Page::Account { self.user = c.user.clone(); } self.open(page); }
-            _ => {}
-        }
-    }
-    /// The words of a line.
-    fn says(&self, what: Set, c: &Config) -> (&'static str, String) {
-        let either = |on: bool, yes: &'static str, no: &'static str| if on { yes } else { no }.to_string();
-        let yes = |on: bool| either(on, tr("OUI"), tr("NON"));
-        let loud = |v: u8| format!("{v}/10");
-        match what {
-            To(Page::Account) => ("RETROACHIEVEMENTS", if c.token.is_empty() { tr("NON CONNECTE").into() } else { c.user.clone() }),
-            To(p) => (match p { Page::Image => tr("IMAGE"), Page::Sound => tr("SON"), Page::Game => tr("JEU"), Page::Controls => tr("COMMANDES"), Page::Program => tr("PROGRAMME"), Page::Keys => tr("TOUCHES DU CLAVIER"), Page::Pad => tr("BOUTONS DE LA MANETTE"), Page::Help => tr("AUTRES COMMANDES"), Page::Folder => tr("DOSSIER DES JEUX"), _ => tr("ESPACE DISQUE DES MODS") }, "...".into()),
-            Own => (tr("CE JEU SEULEMENT"), yes(c.all_games.is_some())),
-            Reset => (tr("REGLAGES D'ORIGINE"), String::new()),
-            Full => (tr("PLEIN ECRAN"), yes(c.full)),
-            Volume => (tr("VOLUME"), loud(c.volume)),
-            Filter => (tr("FILTRE"), tr(NAMES[c.filter as usize]).into()),
-            Force => (tr("LISSAGE"), tr(FORCE[c.force as usize]).into()),
-            Curve => (tr("TUBE BOMBE"), yes(c.curve)),
-            Melt => (tr("TRAMES EN TRANSPARENCE"), yes(c.melt)),
-            Exact => (tr("PIXELS ENTIERS"), yes(c.exact)),
-            Wide => (tr("LARGEUR"), tr(WIDE[c.wide as usize]).into()),
-            Sync => (tr("RYTHME"), either(c.sync, tr("SUIT L'ECRAN"), tr("SIMPLE"))),
-            Tint => (tr("COULEURS"), either(c.tint, tr("COMME LA CONSOLE"), tr("VIVES"))),
-            All => (tr("SPRITES"), either(c.all, tr("SANS CLIGNOTEMENT"), tr("D'ORIGINE"))),
-            Chip => (tr("CONSOLE"), tr(CHIP[c.chip as usize]).into()),
-            Fm => (tr("SYNTHESE FM"), loud(c.fm)), Psg => (tr("SONS SIMPLES (PSG)"), loud(c.psg)), Dac => (tr("VOIX ET BATTERIE"), loud(c.dac)),
-            Quick => (tr("DELAI"), either(c.quick, tr("COURT"), tr("LONG, PLUS SUR"))),
-            Cpu => (tr("PROCESSEUR"), tr(CPU[c.cpu as usize].0).into()),
-            Ahead => (tr("REPONSE"), tr(AHEAD[c.ahead as usize]).into()),
-            Fast => (tr("AVANCE RAPIDE"), format!("X{}", FAST[c.fast as usize])),
-            Place => (tr("REGION (AU DEPART)"), tr(PLACE[c.place as usize]).into()),
-            Resume => (tr("GARDER OU J'AI QUITTE"), yes(c.resume)),
-            Six => (tr("MANETTES"), either(c.six, tr("6 BOUTONS"), tr("3 BOUTONS"))),
-            Second => (tr("CLAVIER"), tr(PLAYERS[c.second as usize]).into()),
-            Mouse => (tr("SOURIS DU PC"), either(c.mouse, tr("SOURIS OU PISTOLET"), tr("NON"))),
-            Dead => (tr("ZONE MORTE DU STICK"), tr(DEAD[c.dead as usize].0).into()),
-            Covers => (tr("JAQUETTES (INTERNET)"), yes(c.covers)),
-            Lang => (tr("LANGUE"), tr(lang::NAMES[c.lang as usize]).into()),
-        }
-    }
-    /// True once left.
-    fn update(&mut self, i: &Input, c: &mut Config) -> bool {
-        if let Some(p) = i.pad { self.kind = p.0 as usize & 1; }
-        match self.page {
-            Page::Pad => {
-                if self.waiting {
-                    if i.key == Some(0x1B) { self.waiting = false; }
-                    if let Some((kind, b)) = i.pad {
-                        let l = &mut c.pads[kind as usize & 1];
-                        // The one that had it takes the other: no button does two things.
-                        let of = |l: &Buttons, k: usize| if l[k] == 0 { USUAL[kind as usize & 1][k] + 1 } else { l[k] };
-                        if let Some(o) = (0..8).find(|&k| k != self.at && of(l, k) == b + 1) { l[o] = of(l, self.at); }
-                        l[self.at] = b + 1;
-                        self.waiting = false;
-                    }
-                    return false;
-                }
-                if i.back { return self.back(); }
-                if self.at < 8 && (i.left || i.right) { c.auto ^= 1 << self.at; }
-                if i.ok { if self.at == 8 { (c.pads, c.auto) = ([[0; 8]; 2], 0); } else { self.waiting = true; } }
-                self.at = step(self.at, 9, i);
-            }
-            Page::Keys => {
-                if self.waiting {
-                    match i.key { Some(0x1B) => self.waiting = false, Some(k) => { c.keys[self.at] = k; self.waiting = false; } None => {} }
-                    return false;
-                }
-                if i.back { return self.back(); }
-                if i.ok { if self.at == BUTTONS.len() { c.keys = [0; 12]; } else { self.waiting = true; } }
-                self.at = step(self.at, BUTTONS.len() + 1, i);
-            }
-            Page::Account => {
-                if i.back { (self.user, self.pass) = Default::default(); return self.back(); }
-                if !c.token.is_empty() { if i.ok { c.token.clear(); c.said.clear(); } return false; }
-                let field = match self.at { 0 => Some(&mut self.user), 1 => Some(&mut self.pass), _ => None };
-                if let Some(f) = field { if i.erase { f.pop(); } if f.chars().count() < 64 { *f += &i.text; } }
-                if i.ok {
-                    if self.at < 2 { self.at += 1; }
-                    else if !self.user.is_empty() && !self.pass.is_empty() { c.ask = Some((self.user.trim().into(), std::mem::take(&mut self.pass))); c.said = tr("CONNEXION...").into(); }
-                    else { c.said = tr("NOM ET MOT DE PASSE, SVP").into(); }
-                    return false;
-                }
-                self.at = step(self.at, 3, &Input { down: i.down || i.menu, ..i.clone() });
-            }
-            Page::Folder | Page::Disk => {}
-            Page::Help => if i.back || i.ok { return self.back(); },
-            _ => {
-                if i.back { return self.back(); }
-                let l = self.lines(self.page);
-                if i.right || i.ok || i.left { let n = self.under.len(); self.change(l[self.at], c, i.left, i.ok); if self.under.len() != n { return false; } }
-                self.at = step(self.at, l.len(), i);
-            }
-        }
-        false
-    }
-    /// What a line is for.
-    fn about(what: Set) -> &'static str {
-        match what {
-            Full => tr("FENETRE OU PLEIN ECRAN, AUSSI AVEC F11"), Lang => tr("LANGUE DES MENUS"), Covers => tr("DEMANDEES A GITHUB, GARDEES SUR CE PC"),
-            Filter => tr("L'ASPECT DE L'IMAGE: PIXELS, LISSE OU TELE"), Force => tr("POUR LE FILTRE LISSE"), Curve => tr("POUR LE FILTRE TELE A TUBE"), Melt => tr("LES POINTS MELANGES DEVIENNENT UNE COULEUR"),
-            Wide => tr("MONTRE PLUS DE DECOR, SELON LES JEUX"), Exact => tr("IMAGE PLUS PETITE, PIXELS TOUS EGAUX"), Tint => tr("VIVES: PLUS ECLATANTES QUE LA CONSOLE"),
-            All => tr("LA CONSOLE EN CACHE QUAND IL Y EN A TROP"), Sync => tr("SIMPLE: SANS LA CARTE GRAPHIQUE"),
-            Volume => tr("LE SON DE TOUT LE JEU"), Chip => tr("LE SON CHANGE SELON LE MODELE DE CONSOLE"), Fm => tr("MUSIQUE ET BRUITAGES DE SYNTHESE"), Psg => tr("PETITS SONS ELECTRONIQUES ET BRUITS"), Dac => tr("SONS ENREGISTRES: VOIX, BATTERIE"), Quick => tr("LONG: SI LE SON CRAQUE"),
-            Resume => tr("LE JEU REPREND LA OU IL A ETE QUITTE"), Cpu => tr("PLUS RAPIDE: MOINS DE RALENTIS"), Ahead => tr("MOINS DE DELAI, PLUS DE CALCUL"), Fast => tr("VITESSE QUAND TAB EST TENUE"), Place => tr("CHANGE AU PROCHAIN LANCEMENT DU JEU"),
-            Six => tr("3 BOUTONS: SI UN JEU REFUSE LES 6"), Dead => tr("PLUS GRANDE SI LE PERSONNAGE BOUGE SEUL"), Second => tr("LE JOUEUR QUI SE SERT DU CLAVIER"), Mouse => tr("POUR LES JEUX A LA SOURIS OU AU PISTOLET"),
-            Own => tr("LES AUTRES JEUX NE CHANGENT PAS"), Reset => tr("LES TOUCHES ET LE COMPTE SONT GARDES"),
-            To(Page::Pad) => tr("CHOISIR LES BOUTONS ET LE TIR AUTO"), To(Page::Keys) => tr("CHOISIR LES TOUCHES DU CLAVIER"), To(Page::Help) => tr("SAUVER, ACCELERER, RALENTIR, CAPTURER"), To(Page::Disk) => tr("PLACE PRISE, MODS A EFFACER OU A DEPLACER"), To(_) => "",
-        }
-    }
-    /// The themes on the left; on the right, the page open or the one that would be.
-    fn draw(&self, s: &mut Screen, c: &Config, color: u32, tick: u32) {
-        let root = self.lines(Page::Settings);
-        let (at, live) = (self.under.first().map_or(self.at, |u| u.1), self.page != Page::Settings);
-        let names: Vec<_> = root.iter().map(|&l| { let (a, b) = self.says(l, c); (a, if l == Own { b } else { String::new() }) }).collect();
-        side(s, &names, at, !live, color);
-        let what = root[at];
-        match if live { self.page } else if let To(p) = what { p } else { Page::Settings } {
-            Page::Settings | Page::Folder | Page::Disk => {
-                sheet(s, self.says(what, c).0, &[], usize::MAX, color, tick);
-                let t = if what == To(Page::Folder) { c.dir.to_string_lossy().into_owned() } else { Self::about(what).into() };
-                for (k, l) in wrapped(&t, 44).iter().take(8).enumerate() { text(s, RIGHT[0] + 16, RIGHT[1] + 40 + k as i32 * 14, l, PALE); }
-            }
-            p => self.page(s, p, if live { self.at } else { usize::MAX }, c, color, tick),
-        }
-    }
-    fn page(&self, s: &mut Screen, page: Page, at: usize, c: &Config, color: u32, tick: u32) {
-        let line = |a: &str, b: &str| (a.to_string(), b.to_string());
-        let title = self.says(To(page), c).0;
-        let mut about = "";
-        match page {
-            Page::Pad => {
-                let name = |k: usize| {
-                    let n = match c.pads[self.kind][k] { 0 => USUAL[self.kind][k], n => n - 1 } as usize;
-                    let name = if self.kind == 0 { tr(XBOX[n & 15]).to_string() } else { say!("BOUTON {}", n + 1) };
-                    if c.auto >> k & 1 != 0 { format!("{} + {name}", tr("TIR AUTO")) } else { name }
-                };
-                let mut l: Vec<_> = (0..8).map(|k| (tr(BUTTONS[k]).to_string(), if self.waiting && k == at { tr("APPUYEZ...").into() } else { name(k) })).collect();
-                l.push(line(tr("REMETTRE A ZERO"), ""));
-                sheet(s, title, &l, at, color, tick);
-                about = tr("ENTREE: CHANGER  GAUCHE OU DROITE: TIR AUTO");
-            }
-            Page::Keys => {
-                let mut l: Vec<_> = (0..BUTTONS.len()).map(|b| (tr(BUTTONS[b]).to_string(), if self.waiting && b == at { tr("APPUYEZ...").into() } else { key_name(if c.keys[b] != 0 { c.keys[b] } else { crate::win::usual(PLACES[b]) }) })).collect();
-                l.push(line(tr("REMETTRE A ZERO"), ""));
-                sheet(s, title, &l, at, color, tick);
-                about = tr("ENTREE, PUIS LA NOUVELLE TOUCHE");
-            }
-            Page::Help => help(s, title, color, tick),
-            Page::Account => {
-                let blink = |k: usize| if at == k && tick / 20 % 2 == 0 { "_" } else { "" };
-                let end = |t: String| { let n = t.chars().count(); t.chars().skip(n.saturating_sub(22)).collect::<String>() };
-                if c.token.is_empty() {
-                    sheet(s, title, &[(tr("NOM").into(), end(format!("{}{}", self.user, blink(0)))), (tr("MOT DE PASSE").into(), end(format!("{}{}", "*".repeat(self.pass.chars().count()), blink(1)))), line(tr("SE CONNECTER"), "")], at, color, tick);
-                } else { sheet(s, title, &[line(tr("SE DECONNECTER"), &c.user)], if at == usize::MAX { at } else { 0 }, color, tick); }
-                middle(s, RIGHT[0] + RIGHT[2] / 2, 180, &c.said, GOLD);
-                about = tr("LE MOT DE PASSE N'EST PAS CONSERVE");
-            }
-            _ => {
-                let lines = self.lines(page);
-                let l: Vec<_> = lines.iter().map(|&k| { let (a, b) = self.says(k, c); (a.to_string(), b) }).collect();
-                sheet(s, title, &l, at, color, tick);
-                // Volumes are seen better than read.
-                for (k, l) in lines.iter().enumerate() {
-                    let v = match l { Volume => c.volume, Fm => c.fm, Psg => c.psg, Dac => c.dac, _ => continue } as i32;
-                    for n in 0..10 { rect(s, RIGHT[0] + RIGHT[2] - 160 + n * 9, RIGHT[1] + 36 + k as i32 * pitch(lines.len()), 7, 8, if n < v { if k == at { WHITE } else { color } } else { BLACK }); }
-                }
-                if let Some(&l) = lines.get(at) { about = Self::about(l); }
-            }
-        }
-        middle(s, RIGHT[0] + RIGHT[2] / 2, RIGHT[1] + RIGHT[3] - 18, about, PALE);
-    }
-}
-
 /// Writes a message at the bottom left of a finished picture, `w` dots wide.
 pub fn stamp(dots: &mut [u32], w: usize, t: &str) {
     let h = (dots.len() / w) as i32;
@@ -549,8 +329,6 @@ impl Toast {
 /// The picture kept with a state, of the size of the screen of the console.
 pub struct Slot { pub shot: Vec<u32>, pub wide: usize, /** Seconds since then. */ pub age: u64 }
 pub type Slots = [Option<Slot>; SLOTS];
-fn ago(age: u64) -> String { match age { 0..60 => tr("A L'INSTANT").into(), a @ 60..3600 => say!("IL Y A {} MIN", a / 60), a @ 3600..86400 => say!("IL Y A {} H", a / 3600), a => say!("IL Y A {} J", a / 86400) } }
-
 /// Two notes go up when a state is saved, down when it comes back, for `n` samples of `rate` a second.
 pub fn chime(up: bool, rate: u32) -> Vec<[i16; 2]> {
     let n = rate / 5;
@@ -618,54 +396,8 @@ impl Effect {
     }
 }
 
-/// Choice of a place for a state, over a paused game: cards that slide, the chosen one in front.
-struct Picker { save: bool, at: usize, /** Where the cards are, on their way to `at`. */ glide: f32, tick: u32, refused: u32 }
-impl Picker {
-    fn new(save: bool, at: usize) -> Picker { Picker { save, at, glide: at as f32, tick: 0, refused: 0 } }
-    /// The place chosen, or none to leave.
-    fn update(&mut self, i: &Input, slots: &Slots) -> Option<Option<usize>> {
-        self.tick += 1;
-        self.refused = self.refused.saturating_sub(1);
-        self.glide += (self.at as f32 - self.glide) * 0.25;
-        if i.back { return Some(None); }
-        if i.ok { if self.save || slots[self.at].is_some() { return Some(Some(self.at)); } self.refused = 16; }
-        if i.right && self.at + 1 < SLOTS { self.at += 1; } else if i.left && self.at > 0 { self.at -= 1; }
-        None
-    }
-    fn draw(&self, s: &mut Screen, slots: &Slots, shape: (usize, usize)) {
-        for (y, h) in [(36, 26), (288, 48)] { rect(s, 0, y, W as i32, h, BLACK); rect(s, 0, y, W as i32, 1, CARD[self.at]); rect(s, 0, y + h - 1, W as i32, 1, CARD[self.at]); }
-        middle(s, 320, 45, if self.save { tr("SAUVER L'ETAT") } else { tr("CHARGER L'ETAT") }, WHITE);
-        // The farthest first: those in front cover them.
-        let mut order: Vec<usize> = (0..SLOTS).collect();
-        order.sort_by(|&a, &b| (b as f32 - self.glide).abs().total_cmp(&(a as f32 - self.glide).abs()));
-        let high = 168.0;
-        let wide = high * shape.0 as f32 / shape.1 as f32;
-        for k in order {
-            let d = k as f32 - self.glide;
-            let near = 1.0 - d.abs().min(1.0);
-            let grow = 0.52 + 0.48 * near - 0.05 * (d.abs() - 1.0).clamp(0.0, 3.0);
-            // They come up one after the other; an empty one shakes its head.
-            let up = (240.0 * (1.0 - slow(self.tick.saturating_sub(k as u32 * 3), 18))) as i32;
-            let shake = if k == self.at && self.refused > 0 { [0, 4, 0, -4][self.refused as usize % 4] } else { 0 };
-            let side = d.clamp(-1.0, 1.0) * wide * 0.78 + (d - d.clamp(-1.0, 1.0)) * wide * 0.4;
-            let (w, h) = ((wide * grow) as i32, (high * grow) as i32);
-            let (x, y) = (320 + side as i32 - w / 2 + shake, 174 - h / 2 + up);
-            let edge = if near > 0.5 { 3 } else { 1 };
-            rect(s, x - edge, y - edge, w + 2 * edge, h + 2 * edge, blend(EDGE, CARD[k], (near * 256.0) as u32));
-            match &slots[k] {
-                Some(l) => paste(s, PW, [x, y, w, h].map(|v| v * D), &l.shot, l.wide),
-                None => { rect(s, x, y, w, h, PANEL); middle(s, x + w / 2, y + h / 2 - 4, tr("VIDE"), GREY); }
-            }
-            let dark = ((1.0 - near) * 130.0) as u32;
-            shade(s, [x, y, w, h].map(|v| v * D), dark);
-            rect(s, x, y, 14, 14, CARD[k]);
-            glyph(s, x + 3, y + 3, b'1' + k as u8, BLACK, 1);
-        }
-        middle(s, 320, 296, &slots[self.at].as_ref().map_or(tr("EMPLACEMENT VIDE").into(), |l| ago(l.age)), WHITE);
-        for k in 0..SLOTS { let on = k == self.at; rect(s, 320 - SLOTS as i32 * 6 + k as i32 * 12 + 2, 309, 8, 3, if on { CARD[k] } else { EDGE }); }
-        middle(s, 320, 319, if self.save { tr("ENTREE:SAUVER ICI  ECHAP:RETOUR") } else { tr("ENTREE:CHARGER  ECHAP:RETOUR") }, GREY);
-    }
-}
+/// What is behind the menu, on a picture `wide` dots wide.
+pub fn behind(s: &mut [u32], wide: usize, place: [i32; 4], (dots, w): &(Vec<u32>, usize)) { s.fill(0); paste(s, wide, place, dots, *w); }
 /// The picture of a game among the menus.
 pub fn picture(s: &mut Screen, from: &Source, (x, y, w, h): (usize, usize, usize, usize), dark: bool) {
     let d: Vec<u32> = (0..from.w * from.h).map(|k| { let c = from.small(k % from.w, k / from.w, from.w, from.h); if dark { c >> 2 & 0x3F3F3F } else { c } }).collect();
@@ -689,38 +421,6 @@ fn menu(s: &mut Screen, title: &str, lines: &[(String, String)], at: usize, tick
     }
 }
 
-/// The two parts of the menus: what there is, and what is in it.
-const LEFT: [i32; 4] = [12, 36, 226, 296];
-const RIGHT: [i32; 4] = [246, 36, 382, 296];
-/// Buttons one below the other, each with a word on its right. `live`: the player is there, not on the right.
-fn side(s: &mut Screen, lines: &[(&str, String)], at: usize, live: bool, color: u32) {
-    let [x, y, w, h] = LEFT;
-    panel(s, x, y, w, h, if live { color } else { EDGE });
-    for (k, (name, value)) in lines.iter().enumerate() {
-        let (by, on) = (y + 12 + k as i32 * 30, k == at);
-        round(s, x + 10, by, w - 20, 24, 6, if on && live { color } else { EDGE });
-        if on && !live { round(s, x + 10, by, 5, 24, 2, color); }
-        let c = if on && live { BLACK } else if on { WHITE } else { PALE };
-        text(s, x + 20, by + 8, name, c);
-        text(s, x + w - 18 - value.chars().count() as i32 * 8, by + 8, value, c);
-    }
-}
-/// From a line to the next.
-fn pitch(n: usize) -> i32 { (222 / n.max(1) as i32).min(24) }
-/// The part on the right: lines with their values. `at`: past the end when the player is not there.
-fn sheet(s: &mut Screen, title: &str, lines: &[(String, String)], at: usize, color: u32, tick: u32) {
-    let ([x, y, w, h], tall) = (RIGHT, pitch(lines.len()));
-    panel(s, x, y, w, h, if at < lines.len() { color } else { EDGE });
-    text(s, x + 16, y + 12, &fitted(title, 43, Some(tick)), GOLD);
-    rect(s, x + 16, y + 25, w - 32, 1, EDGE);
-    for (k, (name, value)) in lines.iter().enumerate() {
-        let (ly, on) = (y + 36 + k as i32 * tall, k == at);
-        if on { round(s, x + 8, ly - tall / 2 + 4, w - 16, tall, 5, EDGE); round(s, x + 8, ly - tall / 2 + 4, 4, tall, 2, color); }
-        text(s, x + 20, ly, name, if on { WHITE } else { PALE });
-        text(s, x + w - 18 - value.chars().count() as i32 * 8, ly, value, if on { WHITE } else if value == tr("NON") { GREY } else { color });
-    }
-}
-fn help(s: &mut Screen, title: &str, color: u32, tick: u32) { sheet(s, title, &HELP.map(|l| (tr(l.0).to_string(), tr(l.1).to_string())), usize::MAX, color, tick); }
 /// Keys and what they do, `KEY:WORDS` two spaces apart, each key in its cap.
 fn hints(s: &mut Screen, mut x: i32, y: i32, t: &str) {
     for part in t.split("  ") {
@@ -730,192 +430,6 @@ fn hints(s: &mut Screen, mut x: i32, y: i32, t: &str) {
         text(s, x + 4, y, key, WHITE);
         text(s, x + w + 5, y, does, PALE);
         x += w + does.len() as i32 * 8 + 17;
-    }
-}
-
-/// The achievements of the game, the chosen one on top with its picture.
-struct Trophies { at: usize, tick: u32 }
-impl Trophies {
-    const ROWS: usize = 14;
-    fn draw(&self, s: &mut Screen, book: &Book, badges: &Badges) {
-        panel(s, 60, 20, 520, 320, GREY);
-        let Some(t) = book.list.get(self.at) else { return };
-        rect(s, 76, 34, 68, 68, if t.got { GOLD } else { EDGE });
-        rect(s, 78, 36, 64, 64, BLACK);
-        if let Some(Some((w, b))) = badges.get(&t.badge) { paste(s, PW, [78, 36, 64, 64].map(|v| v * D), b, *w); }
-        text(s, 156, 38, &fitted(&t.title, 50, Some(self.tick)), if t.got { GOLD } else { WHITE });
-        text(s, 156, 54, &fitted(&t.text, 50, Some(self.tick)), PALE);
-        let state = if t.got { tr("GAGNE").into() } else if let Some(t) = &t.trigger { t.measured.filter(|m| m.1 > 0).map_or(tr("A GAGNER").into(), |(n, of)| say!("{} SUR {}", n.min(of), of)) } else { tr("NON PRIS EN CHARGE").to_string() };
-        text(s, 156, 74, &say!("{} POINTS   {}", t.points, state), GREY);
-        // How much of the game is done.
-        let (got, all) = (book.got(), book.list.len());
-        rect(s, 156, 92, 400, 6, EDGE);
-        rect(s, 156, 92, (400 * got / all) as i32, 6, GOLD);
-        let top = self.at.saturating_sub(Self::ROWS / 2).min(all.saturating_sub(Self::ROWS));
-        for (row, t) in book.list.iter().skip(top).take(Self::ROWS).enumerate() {
-            let (y, on) = (114 + row as i32 * 15, top + row == self.at);
-            if on { rect(s, 70, y - 3, 500, 14, EDGE); }
-            glyph(s, 78, y, STAR, if t.got { GOLD } else { EDGE }, 1);
-            text(s, 94, y, &fitted(&t.title, 52, None), if on { WHITE } else if t.got { PALE } else { GREY });
-            let p = t.points.to_string();
-            text(s, 560 - p.len() as i32 * 8, y, &p, GREY);
-        }
-        middle(s, 320, 327, &say!("{} SUR {}", got, all), GREY);
-    }
-}
-
-/// The cheat codes of the game: one per line, then the one being typed.
-#[derive(Default)]
-struct Codes { at: usize, typed: String, bad: bool }
-impl Codes {
-    /// As many as the screen holds.
-    const MOST: usize = 14;
-    /// True once left.
-    fn update(&mut self, i: &Input, codes: &mut Cheats) -> bool {
-        if i.back { return true; }
-        let l = &mut codes.0;
-        if self.at < l.len() {
-            if i.key == Some(0x2E) { l.remove(self.at); return false; }
-            if i.ok || i.left || i.right { l[self.at].on ^= true; }
-        } else if l.len() < Self::MOST {
-            if i.erase { self.typed.pop(); }
-            if !i.text.is_empty() || i.erase { self.bad = false; }
-            if self.typed.len() < 64 { self.typed += &i.text.replace(|c: char| !c.is_ascii_graphic() && c != ' ', ""); }
-            if i.ok && !self.typed.is_empty() {
-                // Some codes come in several parts.
-                let new: Option<Vec<_>> = self.typed.split([' ', '+', ',']).filter(|t| !t.is_empty()).map(Code::new).collect();
-                match new { Some(n) if l.len() + n.len() <= Self::MOST => { l.extend(n); self.typed.clear(); self.at = l.len(); } _ => self.bad = true }
-                return false;
-            }
-        }
-        self.at = step(self.at.min(l.len()), l.len() + 1, i);
-        false
-    }
-    fn draw(&self, s: &mut Screen, codes: &Cheats, tick: u32) {
-        let end = self.typed.to_ascii_uppercase();
-        let new = if self.typed.is_empty() && self.at < codes.0.len() { String::new() } else { format!("{}{}", &end[end.len().saturating_sub(18)..], if tick / 20 % 2 == 0 { "_" } else { " " }) };
-        let mut l: Vec<_> = codes.0.iter().map(|c| (c.text.clone(), if c.on { tr("OUI") } else { tr("NON") }.to_string())).collect();
-        l.push((if l.len() < Self::MOST { tr("NOUVEAU CODE") } else { tr("LISTE PLEINE") }.into(), if l.len() < Self::MOST { new } else { String::new() }));
-        menu(s, tr("CODES DE TRICHE"), &l, self.at, tick);
-        let (t, c) = if self.bad { (tr("CODE INCONNU. EXEMPLES: ABCD-EFGH, FFFE12:0009"), GOLD) } else { (tr("ENTREE:OUI OU NON  SUPPR:EFFACER  ECHAP:RETOUR"), PALE) };
-        middle(s, 320, 324, t, c);
-        middle(s, 320, 340, tr("PAS DE SUCCES TANT QU'UN CODE EST ACTIF"), GREY);
-    }
-}
-
-#[derive(PartialEq, Debug)]
-pub enum Choice { Stay, Resume, Save(usize), Load(usize), Reset, Quit }
-/// Menu shown over a paused game.
-pub struct Pause { at: usize, settings: Option<Settings>, picker: Option<Picker>, trophies: Option<Trophies>, page: Option<Codes>, /** Cheat codes, that the player may have changed. */ pub codes: Cheats, slots: Slots, slot: usize, from_launcher: bool, /** Colour of its region. */ color: u32, /** Starting again was asked once. */ sure: bool }
-impl Pause {
-    /// `slot`: the last place used.
-    pub fn new(from_launcher: bool, slots: Slots, slot: usize, codes: Cheats, kind: u8) -> Pause { Pause { color: REGION[kind as usize & 3], sure: false, at: 0, settings: None, picker: None, trophies: None, page: None, codes, slots, slot, from_launcher } }
-    pub fn update(&mut self, i: &Input, c: &mut Config, book: &Book) -> Choice {
-        if i.f1 { return Choice::Resume; }
-        if let Some(p) = &mut self.settings { if p.update(i, c) { self.settings = None; } return Choice::Stay; }
-        if let Some(p) = &mut self.page { if p.update(i, &mut self.codes) { self.page = None; } return Choice::Stay; }
-        if let Some(t) = &mut self.trophies {
-            t.tick += 1;
-            let (at, last) = (t.at, book.list.len().saturating_sub(1));
-            t.at = if i.page_down { (at + Trophies::ROWS).min(last) } else if i.page_up { at.saturating_sub(Trophies::ROWS) } else { step(at.min(last), last + 1, i) };
-            if t.at != at { t.tick = 0; }
-            if i.back { self.trophies = None; }
-            return Choice::Stay;
-        }
-        if let Some(p) = &mut self.picker {
-            let save = p.save;
-            return match p.update(i, &self.slots) {
-                None => Choice::Stay,
-                Some(None) => { self.picker = None; Choice::Stay }
-                Some(Some(k)) => if save { Choice::Save(k) } else { Choice::Load(k) },
-            };
-        }
-        if i.back { return Choice::Resume; }
-        if i.ok {
-            match self.at {
-                0 => return Choice::Resume,
-                1 | 2 => { self.picker = Some(Picker::new(self.at == 1, self.slot)); return Choice::Stay; }
-                3 => { if !book.list.is_empty() { self.trophies = Some(Trophies { at: 0, tick: 0 }); } }
-                4 => self.page = Some(Codes { at: self.codes.0.len(), ..Codes::default() }),
-                5 => self.settings = Some(Settings::new(false)),
-                6 => self.settings = Some(Settings::controls()),
-                // Twice: what was not saved is lost.
-                7 => { if self.sure { return Choice::Reset; } self.sure = true; }
-                _ => return Choice::Quit,
-            }
-            return Choice::Stay;
-        }
-        let at = self.at;
-        self.at = step(at, 9, i);
-        self.sure &= self.at == at;
-        Choice::Stay
-    }
-    /// The picture of the achievement being read.
-    pub fn badge<'a>(&self, book: &'a Book) -> Option<&'a str> { Some(&book.list.get(self.trophies.as_ref()?.at)?.badge) }
-    /// Over the picture of the game, `now`. `shape`: that of the pictures of the states.
-    pub fn draw(&self, s: &mut Screen, c: &Config, title: &str, now: &Source, shape: (usize, usize), (book, badges): (&Book, &Badges), tick: u32) {
-        if let Some(p) = &self.picker { return p.draw(s, &self.slots, shape); }
-        if let Some(t) = &self.trophies { return t.draw(s, book, badges); }
-        if let Some(p) = &self.page { return p.draw(s, &self.codes, tick); }
-        let color = self.color;
-        shade(s, [0, 0, PW as i32, 30 * D], 150);
-        rect(s, 0, 30, W as i32, 1, color);
-        for (k, ch) in fitted(title, 38, Some(tick)).chars().enumerate() { glyph(s, 12 + k as i32 * 16, 8, fold(ch), WHITE, 2); }
-        shade(s, [0, 338 * D, PW as i32, 22 * D], 150);
-        if let Some(p) = &self.settings {
-            hints(s, 12, 346, if p.page == Page::Settings { tr("ENTREE:CHOISIR  ECHAP:RETOUR  F1:REPRENDRE") } else { tr("GAUCHE DROITE:CHANGER  ECHAP:RETOUR  F1:REPRENDRE") });
-            return p.draw(s, c, color, tick);
-        }
-        hints(s, 12, 346, tr("HAUT BAS:CHOISIR  ENTREE:VALIDER  F1:REPRENDRE"));
-        let quit = if self.from_launcher { tr("RETOUR AU LANCEUR") } else { tr("QUITTER") };
-        let names = [(tr("REPRENDRE"), "F1"), (tr("SAUVER L'ETAT"), "F5"), (tr("CHARGER L'ETAT"), "F7"), (tr("SUCCES"), ""), (tr("CODES DE TRICHE"), ""), (tr("REGLAGES"), ""), (tr("COMMANDES"), ""), (tr("RECOMMENCER"), ""), (quit, "")].map(|l| (l.0, l.1.to_string()));
-        side(s, &names, self.at, true, color);
-        let ([x, y, w, _], none) = (RIGHT, usize::MAX);
-        let line = |a: &str, b: String| (a.to_string(), b);
-        // What the line would give, before it is chosen.
-        let says = match self.at {
-            0 => {
-                sheet(s, tr("LA PARTIE EST EN PAUSE"), &[], none, color, tick);
-                rect(s, x + 38, y + 36, 306, 230, BLACK);
-                picture(s, now, (x as usize + 40, y as usize + 38, 302, 226), false);
-                return;
-            }
-            1 | 2 => {
-                sheet(s, names[self.at].0, &[], none, color, tick);
-                for (k, slot) in self.slots.iter().enumerate() {
-                    let (cx, cy) = (x + 16 + k as i32 % 3 * 119, y + 40 + k as i32 / 3 * 116);
-                    rect(s, cx - 1, cy - 1, 114, 86, if k == self.slot { CARD[k] } else { EDGE });
-                    match slot { Some(l) => paste(s, PW, [cx, cy, 112, 84].map(|v| v * D), &l.shot, l.wide), None => { rect(s, cx, cy, 112, 84, BLACK); middle(s, cx + 56, cy + 38, tr("VIDE"), GREY); } }
-                    rect(s, cx, cy, 14, 14, CARD[k]);
-                    glyph(s, cx + 3, cy + 3, b'1' + k as u8, BLACK, 1);
-                    if let Some(l) = slot { middle(s, cx + 56, cy + 92, &fitted(&ago(l.age), 14, None), PALE); }
-                }
-                return;
-            }
-            3 if book.list.is_empty() => { sheet(s, names[3].0, &[], none, color, tick); [if c.token.is_empty() { tr("CONNECTEZ-VOUS DANS LES REGLAGES") } else { tr("AUCUN SUCCES POUR CE JEU") }, ""] }
-            3 => {
-                let l: Vec<_> = book.list.iter().filter(|t| !t.got).take(8).map(|t| (fitted(&t.title, 36, None), t.points.to_string())).collect();
-                sheet(s, &say!("{} SUR {}", book.got(), book.list.len()), &l, none, color, tick);
-                rect(s, x + 16, y + 25, w - 32, 4, EDGE);
-                rect(s, x + 16, y + 25, (w - 32) * book.got() as i32 / book.list.len() as i32, 4, GOLD);
-                return;
-            }
-            4 => {
-                let l: Vec<_> = self.codes.0.iter().map(|c| line(&c.text, if c.on { tr("OUI") } else { tr("NON") }.into())).collect();
-                sheet(s, names[4].0, &l, none, color, tick);
-                if !l.is_empty() { return; }
-                [tr("AUCUN CODE. ENTREE POUR EN AJOUTER"), tr("PAS DE SUCCES TANT QU'UN CODE EST ACTIF")]
-            }
-            5 => {
-                let p = Settings::new(false);
-                let l = [Own, Filter, Wide, Melt, Volume, Cpu, Ahead, Six].map(|k| { let (a, b) = p.says(k, c); line(a, b) });
-                return sheet(s, names[5].0, &l, none, color, tick);
-            }
-            6 => return help(s, names[6].0, color, tick),
-            7 => { sheet(s, names[7].0, &[], none, color, tick); if self.sure { [tr("ENTREE ENCORE UNE FOIS POUR CONFIRMER"), ""] } else { [tr("LE JEU REPART DU DEBUT"), tr("CE QUI N'EST PAS SAUVE EST PERDU")] } }
-            _ => { sheet(s, quit, &[], none, color, tick); [if c.resume { tr("LE JEU REPRENDRA ICI LA PROCHAINE FOIS") } else { tr("CE QUI N'EST PAS SAUVE EST PERDU") }, ""] }
-        };
-        for (k, l) in says.iter().enumerate() { text(s, x + 16, y + 40 + k as i32 * 16, l, if self.sure { GOLD } else { PALE }); }
     }
 }
 
@@ -946,7 +460,7 @@ pub struct Game {
 #[derive(Clone, Copy)]
 enum Action { Play, Go, Resume, Star, Mods }
 
-enum View { List, Actions(usize), Settings(Settings), /** An empty page: the answer is awaited. */ Mods { page: Mods, at: usize }, /** `mods`: for them instead of the games. */ Folder { mods: bool, path: PathBuf, list: Vec<String>, at: usize } }
+enum View { List, Actions(usize), Settings(Board), /** An empty page: the answer is awaited. */ Mods { page: Mods, at: usize }, /** `mods`: for them instead of the games. */ Folder { mods: bool, path: PathBuf, list: Vec<String>, at: usize } }
 /// From its start, from where the player left, from its last saved state.
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum From { Start, Left, State }
@@ -1173,17 +687,16 @@ impl Launcher {
         self.open = self.open.saturating_add(1);
         self.slide += (first(self.at, self.shown.len(), COLUMNS) as f32 - self.slide) * 0.25;
         if i.f1 {
-            match self.view { View::List | View::Actions(_) => self.view = View::Settings(Settings::new(true)), View::Settings(_) => self.view = View::List, _ => {} }
+            match self.view { View::List | View::Actions(_) => self.view = View::Settings(Board::launcher(&self.cfg, i.pad.is_some())), View::Settings(_) => self.view = View::List, _ => {} }
             return Order::Nothing;
         }
         match &mut self.view {
-            View::Settings(p) => {
-                // The launcher adds the folder below the shared settings.
-                if p.page == Page::Settings && i.menu { self.browse(false); return Order::Nothing; }
-                if p.update(i, &mut self.cfg) { self.view = View::List; return Order::Nothing; }
-                if p.page == Page::Folder { self.browse(false); return Order::Nothing; }
-                if p.page == Page::Disk { self.under.clear(); self.view = View::Mods { page: mods::disk(&self.mods_dir()), at: 0 }; }
-            }
+            View::Settings(b) => match b.update(i, &mut self.cfg) {
+                Wish::Nothing => {}
+                Wish::Close => self.view = View::List,
+                Wish::Folder => self.browse(false),
+                Wish::Disk => { self.under.clear(); self.view = View::Mods { page: mods::disk(&self.mods_dir()), at: 0 }; }
+            },
             View::Folder { mods, path, list, at } => {
                 let n = list.len();
                 if i.back { if *mods { self.view = View::Mods { page: mods::disk(&self.mods_dir()), at: 0 }; return Order::Nothing; } self.view = View::List; if self.games.is_empty() { return Order::Quit; } return Order::Nothing; }
@@ -1254,7 +767,7 @@ impl Launcher {
             View::List => {
                 let (at, tab) = (self.at, self.tab);
                 let last = self.shown.len().saturating_sub(1);
-                if i.menu { self.view = View::Settings(Settings::new(true)); return Order::Nothing; }
+                if i.menu { self.view = View::Settings(Board::launcher(&self.cfg, i.pad.is_some())); return Order::Nothing; }
                 if i.back { if self.search.is_empty() { return Order::Quit; } self.search.clear(); self.filter(); }
                 if i.erase { self.search.pop(); self.filter(); }
                 if !i.text.is_empty() { self.search += &i.text; self.at = 0; self.filter(); }
@@ -1267,6 +780,9 @@ impl Launcher {
         }
         Order::Nothing
     }
+
+    /// The settings, drawn over the rest at the size of the window.
+    pub fn board(&self) -> Option<&Board> { if let View::Settings(b) = &self.view { Some(b) } else { None } }
 
     /// `preview`: the selected game being played, or why it cannot be. `art`: covers.
     pub fn draw(&mut self, s: &mut Screen, preview: Result<&Source, &str>, art: &Pictures) {
@@ -1334,7 +850,7 @@ impl Launcher {
         }
         shade(s, [0, 338 * D, PW as i32, 22 * D], 150);
         let help = match &self.view {
-            View::Settings(Settings { page: Page::Settings, .. }) => tr("ENTREE:CHOISIR  ECHAP:RETOUR  F1:FERMER"), View::Settings(_) => tr("GAUCHE DROITE:CHANGER  ECHAP:RETOUR  F1:FERMER"),
+            View::Settings(_) => "",
             View::Mods { page, .. } if page.card.is_some() => tr("ENTREE:INSTALLER  PAGE SUIV:LIRE  ECHAP:RETOUR"), View::Mods { .. } => tr("ENTREE:CHOISIR  SUPPR:EFFACER  ECHAP:RETOUR"),
             View::Actions(_) | View::Folder { .. } => tr("ENTREE:CHOISIR  ECHAP:RETOUR"),
             View::List if !self.search.is_empty() => tr("ENTREE:JOUER  ECHAP:EFFACER"),
@@ -1344,8 +860,7 @@ impl Launcher {
         if !self.search.is_empty() { text(s, w - 12 - (find.chars().count() as i32 + 10) * 8, 346, &say!("CHERCHER: {}", find), WHITE); }
         if !matches!(self.view, View::List) { shade(s, [0, 31 * D, PW as i32, 307 * D], 130); }
         match &self.view {
-            View::List => {}
-            View::Settings(p) => p.draw(s, &self.cfg, color, self.tick),
+            View::List | View::Settings(_) => {}
             View::Actions(k) => {
                 let Some(g) = self.selected() else { return };
                 let list = self.actions(g);
@@ -1450,10 +965,6 @@ mod tests {
         let g = |n: &str, k: u8| Game { entry: entry(n, k), state: false, left: false };
         Launcher::new(Config::default(), vec![g("Kirby", 0), g("Metroid Fusion", 2), g("Metroid II", 0), g("Zelda", 1)])
     }
-    fn book() -> Book {
-        let t = |n: u32, got| crate::ra::Trophy { id: n, title: format!("Succès {n}"), text: "Une description plutôt longue, qui dépasse la largeur prévue".into(), points: 5, badge: "1".into(), got, trigger: None };
-        Book { game: 1, list: (0..30).map(|n| t(n, n % 3 == 0)).collect() }
-    }
 
     #[test]
     fn search_then_play() {
@@ -1514,96 +1025,6 @@ mod tests {
     }
 
     #[test]
-    fn settings_survive_a_restart() {
-        let mut c = Config { dir: "C:\\Jeux = MD".into(), ..Config::default() };
-        let mut p = Pause::new(false, Default::default(), 0, Cheats::default(), 0);
-        let b = Book::default();
-        let mut press = |c: &mut Config, f: fn(&mut Input)| { let mut i = Input::default(); f(&mut i); p.update(&i, c, &b) };
-        fn go(press: &mut impl FnMut(&mut Config, fn(&mut Input)) -> Choice, c: &mut Config, down: usize) { for _ in 0..down { press(c, |i| i.down = true); } press(c, |i| i.ok = true); }
-        for _ in 0..4 { press(&mut c, |i| i.up = true); } press(&mut c, |i| i.ok = true); // settings
-        go(&mut press, &mut c, 2); press(&mut c, |i| i.left = true); press(&mut c, |i| i.back = true); // volume
-        go(&mut press, &mut c, 2); go(&mut press, &mut c, 1); // controls, keys
-        press(&mut c, |i| i.ok = true); press(&mut c, |i| i.key = Some(0x51)); // A = Q
-        press(&mut c, |i| i.back = true);
-        // On the pad, A takes the button of B, which gets the one of A; then it fires by itself.
-        press(&mut c, |i| i.up = true); press(&mut c, |i| i.ok = true); press(&mut c, |i| i.ok = true);
-        press(&mut c, |i| (i.pad, i.ok) = (Some((0, 12)), true)); press(&mut c, |i| i.right = true);
-        press(&mut c, |i| i.back = true); press(&mut c, |i| i.back = true);
-        assert!(c.volume == 9 && c.keys[0] == 0x51 && c.keys[1..] == [0; 11] && c.pads == [[13, 15, 0, 0, 0, 0, 0, 0], [0; 8]] && c.auto == 1);
-        go(&mut press, &mut c, 1); press(&mut c, |i| i.ok = true); press(&mut c, |i| i.back = true); // full screen, on at first
-        assert!(!c.full);
-        // For one game: the others keep theirs.
-        for _ in 0..5 { press(&mut c, |i| i.up = true); } press(&mut c, |i| i.ok = true);
-        go(&mut press, &mut c, 1); press(&mut c, |i| i.right = true); press(&mut c, |i| i.back = true);
-        assert!(c.filter == 1 && Config::read(&c.write()).filter == 0);
-        let own = c.write_own().unwrap();
-        c.leave();
-        assert!(c.filter == 0 && c.write_own().is_none() && Config::read(&c.write()).keys == c.keys);
-        c.enter(&own);
-        assert!(c.filter == 1);
-        c.leave();
-        for _ in 0..4 { press(&mut c, |i| i.down = true); }
-        // Connecting: the password goes to the server only.
-        press(&mut c, |i| i.down = true); press(&mut c, |i| i.ok = true);
-        press(&mut c, |i| i.text = "Moi".into()); press(&mut c, |i| i.ok = true); press(&mut c, |i| i.text = "secret".into()); press(&mut c, |i| i.ok = true); press(&mut c, |i| i.ok = true);
-        assert!(c.ask == Some(("Moi".into(), "secret".into())) && !c.write().contains("secret"));
-        press(&mut c, |i| i.back = true); press(&mut c, |i| i.back = true);
-        assert_eq!(press(&mut c, |i| i.back = true), Choice::Resume);
-        (c.ask, c.said) = (None, String::new());
-        (c.user, c.token) = ("Moi".into(), "abc".into());
-        c.waiting.push(Waiting { user: "Moi".into(), id: 5, hash: "ff".into(), when: 9 });
-        assert!(Config::read(&c.write()) == c);
-    }
-
-    #[test]
-    fn codes_are_typed() {
-        let (mut p, b) = (Pause::new(false, Default::default(), 0, Cheats::default(), 0), Book::default());
-        let dots = vec![0x123456u32; 64 * 48]; let now = Source { dots: &dots, stride: 64, sub: 0, left: 0, w: 64, h: 48, scale: &[(1, 1); 48] };
-        let (mut c, mut s) = (Config::default(), blank());
-        let mut press = |f: &dyn Fn(&mut Input)| { let mut i = Input::default(); f(&mut i); p.update(&i, &mut c, &b); p.draw(&mut s, &c, "JEU", &now, (320, 224), (&b, &Badges::new()), 0); p.codes.write() };
-        for _ in 0..4 { press(&|i| i.down = true); }
-        press(&|i| i.ok = true);
-        press(&|i| i.text = "bonjour é".into());
-        assert_eq!(press(&|i| i.ok = true), "");
-        for _ in 0..9 { press(&|i| i.erase = true); }
-        press(&|i| i.text = "gj6a-ca7a + FFFE12:0009".into());
-        assert_eq!(press(&|i| i.ok = true), "GJ6A-CA7A\nFFFE12:0009\n");
-        press(&|i| i.up = true);
-        assert_eq!(press(&|i| i.ok = true), "GJ6A-CA7A\n-FFFE12:0009\n");
-        press(&|i| i.up = true);
-        assert_eq!(press(&|i| i.key = Some(0x2E)), "-FFFE12:0009\n");
-        // Never more than the screen holds.
-        for _ in 0..40 { press(&|i| i.text = "FFFE12:0009".into()); press(&|i| i.ok = true); press(&|i| i.down = true); }
-        assert!(press(&|_| {}).lines().count() <= Codes::MOST);
-    }
-
-    #[test]
-    fn a_state_goes_to_its_place() {
-        let slot = || Some(Slot { shot: vec![0x123456; 160 * 144], wide: 160, age: 90 });
-        let mut c = Config::default();
-        let dots = vec![0x123456u32; 64 * 48]; let now = Source { dots: &dots, stride: 64, sub: 0, left: 0, w: 64, h: 48, scale: &[(1, 1); 48] };
-        let mut p = Pause::new(false, [slot(), None, slot(), None, None, None], 0, Cheats::default(), 0);
-        let mut s = blank();
-        let b = book();
-        let mut press = |f: fn(&mut Input)| { let mut i = Input::default(); f(&mut i); let r = p.update(&i, &mut c, &b); p.draw(&mut s, &c, "JEU", &now, (160, 144), (&b, &Badges::new()), 0); r };
-        press(|i| i.down = true); press(|i| i.down = true); press(|i| i.ok = true);
-        for _ in 0..40 { press(|_| {}); }
-        // Nothing to load in the second place.
-        press(|i| i.right = true);
-        assert_eq!(press(|i| i.ok = true), Choice::Stay);
-        press(|i| i.right = true);
-        assert_eq!(press(|i| i.ok = true), Choice::Load(2));
-        for _ in 0..40 { press(|_| {}); }
-        press(|i| i.back = true); press(|i| i.up = true); press(|i| i.ok = true);
-        press(|i| i.right = true);
-        assert_eq!(press(|i| i.ok = true), Choice::Save(1));
-        press(|i| i.back = true); press(|i| i.down = true); press(|i| i.down = true); press(|i| i.ok = true);
-        for _ in 0..40 { press(|i| i.down = true); }
-        assert_eq!(p.badge(&b), Some("1"));
-        assert!(s.contains(&GOLD));
-    }
-
-    #[test]
     fn effects_end_on_the_game() {
         // Small, usual and large windows, then one resized in the middle.
         for (w, h) in [(1, 1), (160, 144), (1080, 720), (2160, 1440)] {
@@ -1627,48 +1048,29 @@ mod tests {
     }
 
     #[test]
-    fn f1_opens_and_closes_from_anywhere() {
-        let (mut c, b) = (Config::default(), Book::default());
-        let mut p = Pause::new(true, Default::default(), 0, Cheats::default(), 0);
-        let mut press = |f: fn(&mut Input)| { let mut i = Input::default(); f(&mut i); p.update(&i, &mut c, &b) };
-        // The controls, then a key being chosen: F1 is never one of the game.
-        for _ in 0..6 { press(|i| i.down = true); }
-        press(|i| i.ok = true); press(|i| i.down = true); press(|i| i.ok = true);
-        assert_eq!(press(|i| i.ok = true), Choice::Stay);
-        assert_eq!(press(|i| (i.key, i.f1) = (Some(0x70), true)), Choice::Resume);
-        assert!(c.keys == [0; 12] && Config::read(&Config { keys: [0x70; 12], ..Config::default() }.write()).keys == [0; 12]);
-        // Starting again is asked twice, in a row.
-        let mut p = Pause::new(true, Default::default(), 0, Cheats::default(), 0);
-        let mut press = |f: fn(&mut Input)| { let mut i = Input::default(); f(&mut i); p.update(&i, &mut c, &b) };
-        press(|i| i.up = true); press(|i| i.up = true);
-        assert_eq!(press(|i| i.ok = true), Choice::Stay);
-        press(|i| i.up = true); press(|i| i.down = true);
-        assert_eq!([press(|i| i.ok = true), press(|i| i.ok = true)], [Choice::Stay, Choice::Reset]);
+    fn f1_opens_and_closes_the_settings() {
         let mut l = launcher();
-        l.update(&Input { f1: true, ..Default::default() }); assert!(matches!(l.view, View::Settings(_)));
-        l.update(&Input { f1: true, ..Default::default() }); assert!(matches!(l.view, View::List));
+        press(&mut l, |i| i.f1 = true);
+        assert!(l.board().is_some());
+        l.board().unwrap().draw(&mut [0; 64 * 36], 64, &l.cfg);
+        press(&mut l, |i| i.f1 = true);
+        assert!(l.board().is_none());
+        // It is never a key of the game.
+        assert!(Config::read(&Config { keys: [0x70; 12], ..Config::default() }.write()).keys == [0; 12]);
     }
 
     #[test]
     fn every_screen_can_be_drawn() {
-        let mut s = blank();
+        let (mut s, mut seen) = (blank(), false);
         let mut l = launcher();
         let art: Pictures = [("Zelda".to_string(), Some((3, vec![0xABCDE; 12]))), ("Kirby".into(), None)].into();
         l.games[0].entry.name = "Une très longue ligne ~ qui dépasse largement la place prévue [!] 日本".into();
         for k in 0..600 {
-            let i = Input { ok: k % 7 == 0, down: k % 3 == 0, menu: k % 41 == 0, back: k % 23 == 0, right: k % 11 == 0, page_down: k % 97 == 0, ..Default::default() };
+            let i = Input { ok: k % 7 == 0, down: k % 3 == 0, menu: k % 41 == 40, back: k % 23 == 0, right: k % 11 == 0, page_down: k % 97 == 0, ..Default::default() };
             l.update(&i);
             l.draw(&mut s, Err("PAS\nD'APERCU"), &art);
+            seen |= s.contains(&WHITE) && s.contains(&PANEL);
         }
-        // Every line of the pause, and the pages of the settings behind.
-        let dots = vec![0x123456u32; 64 * 48]; let now = Source { dots: &dots, stride: 64, sub: 0, left: 0, w: 64, h: 48, scale: &[(1, 1); 48] };
-        let (mut c, b) = (Config::default(), Book::default());
-        let mut p = Pause::new(true, Default::default(), 0, Cheats::default(), 1);
-        for k in 0..900 {
-            let i = Input { ok: k % 5 == 0, down: k % 2 == 0, back: k % 37 == 0, right: k % 11 == 0, ..Default::default() };
-            p.update(&i, &mut c, &b);
-            p.draw(&mut s, &c, "Une très longue ligne ~ qui dépasse largement la place prévue", &now, (64, 48), (&b, &Badges::new()), k);
-        }
-        assert!(s.contains(&WHITE) && s.contains(&PANEL));
+        assert!(seen);
     }
 }

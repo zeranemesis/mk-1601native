@@ -1,5 +1,5 @@
 //! Minimal Win32 front end: no dependency, and nothing written to the disk but settings, saved games and states.
-use crate::{art::Art, audio::Short, cheats::Cheats, crash, console::{Console, Look, Rewind}, filter::{Filter, How, Source}, gpu::{self, Gpu, Raw}, lang::{self, say, tr}, mods, net::{self, Ra}, ui::{self, Choice, Config, From, Game, Input, Launcher, Order, Pause, Screen}, zip::{Entry, Library}};
+use crate::{art::Art, audio::Short, cheats::Cheats, crash, console::{Console, Look, Rewind}, filter::{Filter, How, Source}, gpu::{self, Gpu, Raw}, lang::{self, say, tr}, mods, net::{self, Ra}, menu::Clock, pause::{Choice, Pause}, ui::{self, Config, From, Game, Input, Launcher, Order, Screen}, zip::{Entry, Library}};
 use std::{sync::mpsc::{channel, Receiver}, ffi::c_void, io::Write as _, mem::size_of, path::{Path, PathBuf}, ptr::null, time::{Duration, Instant}};
 
 const RATE: u32 = 48000;
@@ -217,9 +217,11 @@ const fn fit(cw: i32, ch: i32, (a, b): (i32, i32)) -> (i32, i32, i32, i32) {
     let (w, h) = if cw * b > ch * a { (ch * a / b, ch) } else { (cw, cw * b / a) };
     ((cw - w) / 2, (ch - h) / 2, w, h)
 }
-/// Shape of a picture: menus as they are; the console fills the same place of the television with 256 or 320 dots, and more on
+/// Shape of the menus.
+const MENUS: (i32, i32) = (16, 9);
+/// Shape of a picture: the console fills the same place of the television with 256 or 320 dots, and more on
 /// both sides when the picture is made for wide screens.
-fn shape(s: &Source) -> (i32, i32) { match s.w { ui::PW => (ui::W as i32, ui::H as i32), 432 => (2765, 7 * s.h as i32), 352 => (2816, 7 * s.h as i32), _ => (2048, 7 * s.h as i32) } }
+fn shape(s: &Source) -> (i32, i32) { match s.w { 432 => (2765, 7 * s.h as i32), 352 => (2816, 7 * s.h as i32), _ => (2048, 7 * s.h as i32) } }
 /// Where it goes. `exact`: all its dots of the same size, if there is room.
 fn place(cw: i32, ch: i32, s: &Source, exact: bool) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = fit(cw, ch, shape(s));
@@ -362,6 +364,8 @@ struct Window { hwnd: Ptr, dib: Dib, filter: Filter, /** How pictures are shown;
     gpu: Option<Gpu>, failed: u32, again: u32,
     /// Turns of the screen for the next picture, or 0 to wait with the clock; its rate and when it was read; whether it is followed.
     turns: u32, hz: u32, read: u32, judge: gpu::Judge, follows: bool, last: Instant, sync: bool,
+    /// Where the mouse was last, in the window.
+    cursor: [i32; 2],
     /** The pointer: hidden, a gun, and parts of a dot it moved. */ hidden: bool, gun: bool, rest: [f32; 2],
     /// Message shown over the picture, and for how many more.
     note: (String, u32),
@@ -378,7 +382,7 @@ impl Window {
         RegisterClassW(&WndClass { style: 3, proc, cls: 0, wnd: 0, inst: null(), icon: null(), cursor: LoadCursorW(null(), 32512 as Ptr), brush: null(), menu: null(), name: class.as_ptr() });
         let hwnd = CreateWindowExW(0, class.as_ptr(), name.as_ptr(), 0x10CF_0000, 100, 100, 1296, 759, null(), null(), null(), null());
         assert!(!hwnd.is_null(), "fenetre refusee par Windows");
-        Window { hwnd, dib, filter: Filter::default(), how: How::default(), curve: true, exact: false, over: vec![], sound: Sound { quick: true, short: None, wave: None, again: 0 }, mixer: Mixer::new(false), voice: vec![], pad: Pad::open(), due: Instant::now(), full: false, place: [0; 4], input: Input::default(), held: 0, repeat: 0, keys: [0; 12], gpu: None, failed: 0, again: 0, turns: 0, hz: 0, read: 0, judge: gpu::Judge::default(), follows: true, last: Instant::now(), sync: true, hidden: false, gun: false, rest: [0.0; 2], note: (String::new(), 0), effect: None, ra: Ra::start(), art: Art::start(config_path().with_file_name("jaquettes")) }
+        Window { hwnd, dib, filter: Filter::default(), how: How::default(), curve: true, exact: false, over: vec![], sound: Sound { quick: true, short: None, wave: None, again: 0 }, mixer: Mixer::new(false), voice: vec![], pad: Pad::open(), due: Instant::now(), full: false, place: [0; 4], input: Input::default(), cursor: [-1; 2], held: 0, repeat: 0, keys: [0; 12], gpu: None, failed: 0, again: 0, turns: 0, hz: 0, read: 0, judge: gpu::Judge::default(), follows: true, last: Instant::now(), sync: true, hidden: false, gun: false, rest: [0.0; 2], note: (String::new(), 0), effect: None, ra: Ra::start(), art: Art::start(config_path().with_file_name("jaquettes")) }
     }
 
     /// Reads messages into `input`; false once the window is closed.
@@ -403,6 +407,19 @@ impl Window {
                         _ => {}
                     }
                 }
+                // The mouse in the menus. Windows also says that it moved when it did not.
+                0x200 | 0x201 | 0x204 => {
+                    let at = [m.l as i16 as i32, (m.l >> 16) as i16 as i32];
+                    if m.msg != 0x200 || at != self.cursor {
+                        let mut rc = [0; 4];
+                        GetClientRect(self.hwnd, &mut rc);
+                        let (x, y, _, h) = fit(rc[2], rc[3], MENUS);
+                        if h > 0 { i.mouse = Some([at[0] - x, at[1] - y].map(|v| v as f32 * 640.0 / h as f32).into()); }
+                    }
+                    self.cursor = at;
+                    i.click |= m.msg == 0x201; i.away |= m.msg == 0x204;
+                }
+                0x20A => if (m.w >> 16) as i16 > 0 { i.up = true } else { i.down = true }, // the wheel
                 0x102 => if let Some(c) = char::from_u32(m.w as u32) { if !c.is_control() { i.text.push(c); } },
                 _ => {}
             }
@@ -507,7 +524,11 @@ impl Window {
         let mut rc = [0; 4];
         GetClientRect(self.hwnd, &mut rc);
         let (_, _, w, h) = place(rc[2].max(1), rc[3].max(1), s, self.exact);
-        let (w, _, dots) = self.filter.apply(self.how, s, (w as usize, h as usize));
+        self.through(s, (w as usize, h as usize))
+    }
+    /// The same at another size.
+    fn through(&mut self, s: &Source, to: (usize, usize)) -> (Vec<u32>, usize) {
+        let (w, _, dots) = self.filter.apply(self.how, s, to);
         (dots.to_vec(), w)
     }
     /// What goes over the picture of the game, `w` dots wide.
@@ -516,12 +537,12 @@ impl Window {
         if self.effect.as_mut().is_some_and(|e| !e.draw(dots, w)) { self.effect = None; }
         if self.ra.toasts.front_mut().is_some_and(|t| !t.draw(dots, w, &self.ra.badges)) { self.ra.toasts.pop_front(); }
     }
-    unsafe fn show(&mut self, s: &Source) {
+    unsafe fn show(&mut self, s: &Source) { self.put(s, false); }
+    unsafe fn put(&mut self, s: &Source, menu: bool) {
         let mut rc = [0; 4];
         GetClientRect(self.hwnd, &mut rc);
         let (cw, ch) = (rc[2], rc[3]);
-        let menu = s.w == ui::PW;
-        let (x, y, w, h) = place(cw, ch, s, self.exact && !menu);
+        let (x, y, w, h) = if menu { fit(cw, ch, MENUS) } else { place(cw, ch, s, self.exact) };
         if w <= 0 || h <= 0 { return; }
         let over = self.note.1 > 0 || self.effect.is_some() || !self.ra.toasts.is_empty();
         if self.sync && self.failed < 3 {
@@ -565,8 +586,19 @@ impl Window {
         }
         ReleaseDC(self.hwnd, dc);
     }
-    /// Menus stay sharp, whatever the filter of the games.
-    unsafe fn menus(&mut self, s: &Screen) { self.how = How::default(); self.show(&Source { dots: s, stride: ui::PW, sub: 0, left: 0, w: ui::PW, h: ui::PH, scale: &[(1, 1); ui::PH] }); }
+    /// The size at which the menu is drawn: that of its place in the window, or 1080 lines, stretched on larger ones.
+    unsafe fn room(&self) -> (usize, usize) {
+        let mut rc = [0; 4];
+        GetClientRect(self.hwnd, &mut rc);
+        let (_, _, w, h) = fit(rc[2].max(1), rc[3].max(1), MENUS);
+        if h > 1080 { (1920, 1080) } else { (w.max(1) as usize, h.max(1) as usize) }
+    }
+    /// Menus stay sharp, whatever the filter of the games: a picture `wide` dots wide.
+    unsafe fn menus(&mut self, dots: &[u32], wide: usize) {
+        self.how = How::default();
+        let h = dots.len() / wide;
+        self.put(&Source { dots, stride: wide, sub: 0, left: 0, w: wide, h, scale: &vec![(1, 1); h] }, true);
+    }
 
     /// The sound of a picture, with the small sounds of the program over it.
     unsafe fn hear(&mut self, pcm: &[[i16; 2]], volume: u8) {
@@ -612,7 +644,7 @@ pub fn open(e: &Entry, place: u8) -> Result<Console, String> {
 }
 
 /// Plays until the user leaves; false if the window was closed.
-unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, from_launcher: bool, from: From) -> bool {
+unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, from: From) -> bool {
     let id = &e.id();
     // A mod does not start from the save of the game: its own may be beside it.
     let mut battery = Battery::open(c, save_path(id, "sav"), e.patch.as_deref().unwrap_or(e.file()));
@@ -667,7 +699,9 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
     // Unless there is something else to say.
     if w.note.1 == 0 { w.say(tr("F1: MENU")); }
     let mut pause: Option<Pause> = None;
-    let mut screen: Box<Screen> = ui::blank();
+    // The game behind the menu, and the settings that made it.
+    let mut behind = (None, vec![]);
+    let (mut screen, mut clock) = (vec![], Clock::default());
     let (mut tick, mut combo) = (0u32, false);
     // Pictures shown for each one played, and whether the player asks for them one by one.
     let (mut slow, mut single) = (1u32, false);
@@ -684,19 +718,32 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             stale = [0xFFFF; 4];
             w.pointer(Plug::Pads, &c.screen.source());
             w.pad_input();
-            let choice = p.update(&w.input, cfg, &w.ra.book);
-            if let Some(b) = p.badge(&w.ra.book).map(String::from) { w.ra.badge(&b); }
-            let (_, _, wide, _) = fit(ui::W as i32, ui::H as i32, shape(&c.screen.source()));
-            let wide = wide as usize;
-            screen.fill(0);
-            ui::picture(&mut screen, &c.screen.source(), ((ui::W - wide) / 2, 0, wide, ui::H), true);
-            p.draw(&mut screen, cfg, &title, &c.screen.source(), SHOT, (&w.ra.book, &w.ra.badges), tick);
-            w.menus(&screen);
+            for b in p.wanted(cfg, &w.ra.book) { w.ra.badge(&b); }
+            w.art.poll(if cfg.covers { vec![e.name.clone()] } else { vec![] });
+            let choice = p.update(&w.input, cfg, (&w.ra.book, &w.ra.badges, &w.art.map), &clock);
+            // The same picture with other settings: played once more, then taken back.
+            if looks != look(cfg) { looks = look(cfg); c.look(&looks); c.put(&mut now); c.play([0; 4], false); c.take(&now); behind.0 = None; }
+            let (wide, high) = w.room();
+            let size = Some(((cfg.filter, cfg.force, cfg.melt, cfg.exact), (wide, high)));
+            let new = behind.0 != size;
+            if new {
+                w.dress(cfg);
+                let from = c.screen.source();
+                let (x, y, gw, gh) = place(wide as i32, high as i32, &from, cfg.exact);
+                let shot = w.through(&from, (gw.max(1) as usize, gh.max(1) as usize));
+                behind = (size, vec![0; wide * high]);
+                ui::behind(&mut behind.1, wide, [x, y, gw, gh], &shot);
+            }
+            if new || p.moves() {
+                screen.clone_from(&behind.1);
+                p.draw(&mut screen, wide, cfg, (&w.ra.book, &w.ra.badges, &w.art.map), &clock);
+            }
+            w.menus(&screen, wide);
             w.hush(cfg.volume);
             w.wait(TICK, false);
             w.dress(cfg);
-            if p.codes != c.codes {
-                c.cheat(p.codes.clone());
+            if p.cheats != c.codes {
+                c.cheat(p.cheats.clone());
                 w.ra.book.restart();
                 if write_whole(&save_path(id, "codes"), c.codes.write().as_bytes()).is_err() { w.say(tr("CODES NON ENREGISTRES")); }
             }
@@ -739,7 +786,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         let (back, fast) = (held(0x08, w.pad.pull[0]), held(0x09, w.pad.pull[1]));
         // F1 or Escape, or Mode and Start together on a pad.
         let both = w.pad.both;
-        if w.input.f1 || w.input.back || both && !combo { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; pause = Some(Pause::new(from_launcher, slots(id), slot, c.codes.clone(), e.kind)); }
+        if w.input.f1 || w.input.back || both && !combo { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; behind.0 = None; clock.rest(); pause = Some(Pause::new(title.clone(), if cfg.covers { e.name.clone() } else { String::new() }, slots(id), slot, c.codes.clone(), cfg, both)); }
         combo = both;
         let keys = std::array::from_fn(|k| b[k] & !stale[k]);
         if !back && !fast && (single && !one || !single && tick % slow != 0) {
@@ -773,6 +820,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             for k in 1..=ahead { c.play(keys, k < ahead); }
         }
         w.show(&c.screen.source());
+        clock.beat();
         if ahead > 0 { c.take(&now); }
         w.wait(period, usual);
     };
@@ -817,7 +865,7 @@ fn start(path: &Path) -> Result<(), String> {
     unsafe {
         let mut w = Window::open(&e.name);
         if left { w.say(tr("REPRISE DE LA PARTIE. POUR RECOMMENCER: ECHAP")); }
-        play(&mut w, &mut cfg, &mut c, &e, false, if left { From::Left } else { From::Start });
+        play(&mut w, &mut cfg, &mut c, &e, if left { From::Left } else { From::Start });
         DestroyWindow(w.hwnd);
     }
     Ok(())
@@ -839,9 +887,11 @@ pub fn launcher(dir: Option<&Path>) {
         let mut screen: Box<Screen> = ui::blank();
         let mut preview: Option<(Entry, Result<Console, String>)> = None;
         let mut resumed = false;
+        // The settings are drawn on the launcher as it was when they opened, at the size of the window.
+        let (mut under, mut over): ((Option<(usize, usize)>, Vec<u32>), Vec<u32>) = ((None, vec![]), vec![]);
         while w.poll(&mut l.cfg) {
             w.pad_input();
-            if w.ra.poll(&mut l.cfg, None).is_some() || l.cfg.said == "CONNECTE" { l.cfg.said = tr("CONNEXION REUSSIE").into(); write_config(&l.cfg); }
+            if w.ra.poll(&mut l.cfg, None).is_some() || l.cfg.said == "CONNECTE" { l.cfg.said = tr("Connexion réussie").into(); write_config(&l.cfg); }
             let input = std::mem::take(&mut w.input);
             match l.update(&input) {
                 Order::Nothing => {}
@@ -858,7 +908,7 @@ pub fn launcher(dir: Option<&Path>) {
                     write_config(&l.cfg);
                     enter(&mut l.cfg, &e.id());
                     match open(&e, l.cfg.place) {
-                        Ok(mut c) => { l.status.clear(); l.cfg.full = true; if !play(&mut w, &mut l.cfg, &mut c, &e, true, from) { break; } }
+                        Ok(mut c) => { l.status.clear(); l.cfg.full = true; if !play(&mut w, &mut l.cfg, &mut c, &e, from) { break; } }
                         Err(why) => { l.cfg.leave(); l.status = why.replace('\n', " "); }
                     }
                     w.due = Instant::now();
@@ -885,8 +935,15 @@ pub fn launcher(dir: Option<&Path>) {
                 None => Err("..."),
             };
             w.art.poll(l.wanted());
-            l.draw(&mut screen, shown.as_ref().map_err(|e| *e), &w.art.map);
-            w.menus(&screen);
+            // The settings come over the launcher as it was.
+            let size = w.room();
+            if l.board().is_none() || under.0 != Some(size) { l.draw(&mut screen, shown.as_ref().map_err(|e| *e), &w.art.map); }
+            if let Some(b) = l.board() {
+                let new = under.0 != Some(size);
+                if new { under = (Some(size), vec![0; size.0 * size.1]); ui::behind(&mut under.1, size.0, [0, 0, size.0 as i32, size.1 as i32], &(screen.to_vec(), ui::PW)); }
+                if new || b.moves() { over.clone_from(&under.1); b.draw(&mut over, size.0, &l.cfg); }
+                w.menus(&over, size.0);
+            } else { under.0 = None; w.menus(&screen[..], ui::PW); }
             w.wait(TICK, false);
         }
         write_config(&l.cfg);

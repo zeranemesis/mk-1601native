@@ -2,7 +2,7 @@
 #![windows_subsystem = "windows"]
 #![allow(function_casts_as_integer)]
 mod art; mod asm; mod audio; mod cart; mod cheats; mod console; mod crash; mod delta; mod filter; mod gpu; mod jit; mod lang; mod m68k; mod md; mod mods; mod net; mod png; mod heart; mod master;
-mod ports; mod ra; mod sound; mod svp; mod ui; mod vdp; mod win; mod z80; mod zip;
+mod ports; mod ra; mod sound; mod svp; mod ui; mod vdp; mod win; mod font; mod menu; mod pause; mod z80; mod zip;
 
 /// Year, month, day, day of the week, hours, minutes, seconds.
 pub fn local_time() -> (u64, u64, u64, u64, u64, u64, u64) {
