@@ -160,13 +160,22 @@ impl Menu {
         for tall in rows.iter().map(Row::tall).chain((0..prizes).map(|_| PRIZE)) { y += tall; l.push(y); }
         l
     }
+    /// The chosen line, brought back to one that can be: a setting or an answer from the Internet may have changed the page since.
+    fn held(&self, info: &Info) -> usize {
+        let count = if self.page() == Page::States { info.shots.len() } else { info.rows.len() + info.prizes.len() };
+        let k = self.row.min(count.saturating_sub(1));
+        let good = |k: &usize| self.page() == Page::States || info.rows.get(*k).is_none_or(Row::chosen);
+        (k..count).find(good).or_else(|| (0..k).rev().find(good)).unwrap_or(0)
+    }
     pub fn update(&mut self, i: &Keys, info: &Info) -> Act {
         self.tick = self.tick.wrapping_add(1);
         if i.pad { self.pad = true; } else if i.key || i.click { self.pad = false; }
         let used = i.key || i.pad || i.click || i.mouse.is_some() || i.up || i.down || i.left || i.right || i.ok || i.back || i.erase || !i.text.is_empty();
         self.still = if used { 0 } else { self.still.saturating_add(1) };
+        let at = self.at;
         let act = self.act(i, info);
-        self.slide(info);
+        // After a turn, the lines given are still those of the page before.
+        if self.at == at { self.slide(info); }
         act
     }
     /// Whether it has to be drawn again: something slides, or may have come from the Internet.
@@ -193,10 +202,10 @@ impl Menu {
     fn act(&mut self, i: &Keys, info: &Info) -> Act {
         let rows = &info.rows;
         let count = if self.page() == Page::States { info.shots.len() } else { rows.len() + info.prizes.len() };
-        self.row = self.row.min(count.saturating_sub(1));
-        let good = |k: usize| rows.get(k).is_none_or(Row::chosen);
+        self.row = self.held(info);
+        let good = |k: usize| k < count && rows.get(k).is_none_or(Row::chosen);
         let (mut ok, mut left, right) = (i.ok, i.left, i.right);
-        let mut open = None;
+        let (mut open, was) = (None, self.at);
         if let Some((x, y)) = i.mouse {
             // The last one drawn is on top.
             let over = self.spots.borrow().iter().rev().find(|(p, _)| x >= p[0] && x < p[0] + p[2] && y >= p[1] && y < p[1] + p[3]).copied();
@@ -235,7 +244,8 @@ impl Menu {
             match self.page() {
                 Page::Resume => return Act::Close,
                 p if p.acts() => { if self.sure { return if p == Page::Quit { Act::Quit } else { Act::Restart }; } self.sure = true; }
-                _ => if count > 0 { self.inside = true; self.row = if self.page() == Page::States { self.last.min(count - 1) } else { (0..count).find(|&k| good(k)).unwrap_or(0) }; },
+                // The lines of a page just turned to are not known yet: `held` chooses among them.
+                p => if count > 0 || self.at != was { (self.inside, self.row) = (true, if p == Page::States { self.last } else { 0 }); if self.at == was { self.row = self.held(info); } },
             }
             return Act::Stay;
         }
@@ -373,7 +383,7 @@ impl Menu {
         // Below: the keys.
         c.rect([0.0, HIGH - FOOT, right, FOOT], 0.0, INK, 0.9 * self.shown);
         let mut kx = 24.0;
-        let is = if self.inside { info.rows.get(self.row).map(|r| &r.is) } else { None };
+        let is = if self.inside { info.rows.get(self.held(info)).map(|r| &r.is) } else { None };
         let (enter, change, choose) = (if self.pad { "A" } else { t(["Entrée", "Enter", "Intro", "Enter", "Invio"]) }, ["Changer", "Change", "Cambiar", "Ändern", "Cambia"], ["Choisir", "Choose", "Elegir", "Wählen", "Scegli"]);
         let leave = if self.game { RESUME } else { CLOSE };
         let mut l = vec![(if self.pad { "Select + Start" } else { "F1" }, leave)];
@@ -406,7 +416,7 @@ impl Menu {
         let h = h.min(210.0);
         for (k, shot) in info.shots.iter().enumerate() {
             let (x, y) = (px - 10.0 + (k % 2) as f32 * (w + gap), LIST + (k / 2) as f32 * (h + gap));
-            let on = self.inside && k == self.row;
+            let on = self.inside && k == self.held(info);
             spot([x, y, w, h], Spot::Shot(k));
             c.rect([x, y, w, h], 10.0, 0x272B47, 1.0);
             let pic = [x + 3.0, y + 3.0, w - 6.0, h - 34.0];
@@ -433,8 +443,9 @@ impl Menu {
         let (end, room) = (places[places.len() - 1], BOX - LIST - 6.0);
         let here = |y: f32| LIST + y - self.scroll;
         c.clip(LIST - 4.0, BOX - 6.0);
-        if self.inside && self.mark >= 0.0 && !matches!(rows.get(self.row).map(|r| &r.is), Some(Is::Cards(..) | Is::Cells(_))) {
-            let tall = places[self.row + 1] - places[self.row];
+        let row = self.held(info);
+        if self.inside && self.mark >= 0.0 && places.len() > 1 && !matches!(rows.get(row).map(|r| &r.is), Some(Is::Cards(..) | Is::Cells(_))) {
+            let tall = places[row + 1] - places[row];
             c.rect([px - 14.0, here(self.mark), ACROSS + 28.0, tall - 4.0], 8.0, SILVER, 1.0);
         }
         let mut band = 0;
@@ -445,7 +456,7 @@ impl Menu {
             // Only what is in sight can be pointed at.
             let (from, to) = (y.max(LIST), (y + tall).min(BOX - 6.0));
             let seen = |x: f32, w: f32| [x, from, w, to - from];
-            let (on, right, mid) = (self.inside && k == self.row, px + ACROSS, y + tall / 2.0 - 2.0);
+            let (on, right, mid) = (self.inside && k == row, px + ACROSS, y + tall / 2.0 - 2.0);
             if r.chosen() { spot(seen(px - 14.0, ACROSS + 28.0), Spot::Row(k)); }
             let (ink, face) = if on { (DARK, Bold) } else { (TEXT, Regular) };
             let name = |c: &mut Canvas, room: f32| {
@@ -533,7 +544,7 @@ impl Menu {
             let k = rows.len() + j;
             let y = here(places[k]);
             if y + PRIZE < LIST || y > BOX { continue; }
-            let on = self.inside && k == self.row;
+            let on = self.inside && k == row;
             spot([px - 14.0, y.max(LIST), ACROSS + 28.0, (y + PRIZE).min(BOX - 6.0) - y.max(LIST)], Spot::Row(k));
             let badge = [px - 4.0, y + 5.0, 44.0, 44.0];
             c.rect([px - 6.0, y + 3.0, 48.0, 48.0], 9.0, if p.got { TODO } else { LINE }, 1.0);
@@ -559,7 +570,7 @@ impl Menu {
         }
         c.rect([px - 14.0, BOX, ACROSS + 28.0, 92.0], 10.0, INK, 0.55);
         c.rect([px - 14.0, BOX + 10.0, 3.0, 72.0], 2.0, tint, 1.0);
-        let k = if self.inside { self.row } else { (0..rows.len()).find(|&k| rows[k].chosen()).unwrap_or(0) };
+        let k = if self.inside { self.held(info) } else { (0..rows.len()).find(|&k| rows[k].chosen()).unwrap_or(0) };
         if let Some(r) = rows.get(k) {
             let l = wrap(Regular, 15.0, &r.about, ACROSS);
             for (j, w) in l.iter().take(4).enumerate() { c.text(Regular, 15.0, px, BOX + 9.0 + j as f32 * 19.0, SOFT, w); }
@@ -927,6 +938,41 @@ mod tests {
         assert_eq!(p.act(|i| (i.mouse, i.click) = (Some(at), true)), Act::Save(2));
         let at = p.at(Spot::Page(9));
         assert_eq!((p.act(|i| (i.mouse, i.click) = (Some(at), true)), p.act(|i| (i.mouse, i.click) = (Some(at), true))), (Act::Stay, Act::Quit));
+    }
+
+    /// The lines of a page change between two pictures: fewer of them, or another page under a click.
+    #[test]
+    fn a_page_can_change_under_the_choice() {
+        let mut p = Player::new();
+        p.to(Page::Picture);
+        for _ in 0..12 { p.act(|i| i.down = true); }
+        p.settle();
+        for n in [5, 1, 0] {
+            let mut less = info(Page::Picture, &p.shot);
+            less.rows.truncate(n);
+            p.m.draw(&mut p.dots, 1280, &less);
+            p.m.update(&Keys::default(), &less);
+            p.m.draw(&mut p.dots, 1280, &less);
+            assert!(p.m.row < n.max(1));
+        }
+        // From a page that begins with a title to one with a single line.
+        for from in ALL {
+            for (k, page) in ALL.into_iter().enumerate().skip(1).filter(|p| !p.1.acts()) {
+                let mut p = Player::new();
+                if from != Page::Resume { p.to(from); }
+                p.settle();
+                let at = p.at(Spot::Page(k));
+                let before = info(p.m.page(), &p.shot);
+                p.m.update(&Keys { mouse: Some(at), click: true, ..Keys::default() }, &before);
+                let mut one = info(page, &p.shot);
+                one.prizes.clear();
+                one.rows.truncate(if page == Page::Controls { 2 } else { 1 });
+                p.m.draw(&mut p.dots, 1280, &one);
+                p.m.update(&Keys::default(), &one);
+                p.m.draw(&mut p.dots, 1280, &one);
+                assert!(p.m.inside && p.m.page() == page && p.m.row == (page == Page::Controls) as usize, "{from:?} {page:?}");
+            }
+        }
     }
 
     #[test]

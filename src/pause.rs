@@ -15,13 +15,15 @@ impl Set {
         }
     }
     /// What it does.
-    fn about(self) -> &'static str {
+    fn about(self, c: &Config) -> &'static str {
         match self {
             Set::Full => tr("Un jeu s'ouvre toujours en plein écran. F11 change aussi."),
             Set::Volume => tr("Le son de tout le jeu."),
+            // The menu is mixed by the processor, which has only the flat television.
+            Set::Filter if c.filter == crate::filter::GLOW => tr("L'aspect de l'image. L'arrondi et le halo se voient en revenant au jeu."),
             Set::Filter => tr("L'aspect de l'image. Le jeu à droite montre le résultat."),
             Set::Force => tr("Pour le filtre lissé."),
-            Set::Curve => tr("Pour le filtre « Télé à tube, halo »."),
+            Set::Curve => tr("Pour le filtre « Télé à tube, halo ». Se voit en revenant au jeu."),
             Set::Melt => tr("Les damiers de points deviennent de vraies transparences."),
             Set::Exact => tr("Image plus petite, mais tous les pixels ont la même taille."),
             Set::Wide => tr("Montre plus de décor sur les côtés, selon les jeux."),
@@ -110,19 +112,19 @@ impl Board {
 
     /// The lines of the page.
     fn lines(&self, c: &Config, l: &Cheats) -> Vec<(Line, Row)> {
-        let set = |s: Set| (Line::Set(s), Row::new(s.name(), s.is(c), s.about()));
+        let set = |s: Set| (Line::Set(s), Row::new(s.name(), s.is(c), s.about(c)));
         let title = |t: &str| (Line::Words, Row::new(t, Is::Title, ""));
         let texts = |l: &[&str]| l.iter().map(|w| w.to_string()).collect::<Vec<_>>();
         use Set::*;
         match self.menu.page() {
             Page::Picture => {
                 let cards = [[tr("Pixels nets"), tr("Comme les données"), tr("du jeu")], [tr("Lissé"), tr("Contours arrondis"), "xBR"], [tr("Télé"), tr("Lignes et halo"), tr("d'un tube")]];
-                let mut l = vec![(Line::Looks, Row::new("", Is::Cards(cards.map(|c| c.map(String::from)), LOOKS.iter().position(|&f| f == c.filter)), Filter.about()))];
+                let mut l = vec![(Line::Looks, Row::new("", Is::Cards(cards.map(|c| c.map(String::from)), LOOKS.iter().position(|&f| f == c.filter)), Filter.about(c)))];
                 l.extend([Filter, Force, Curve, Melt, Full, Wide, Exact, Tint, All].map(set));
                 if self.playing { l.extend([Own, Reset, Language].map(set)); }
                 l
             }
-            Page::Smooth => [Sync, Ahead, Cpu, Fast, Resume].map(set).into_iter().chain([(Line::Set(Place), Row::new(Place.name(), Place.is(c), Place.about()).later())]).collect(),
+            Page::Smooth => [Sync, Ahead, Cpu, Fast, Resume].map(set).into_iter().chain([(Line::Set(Place), Row::new(Place.name(), Place.is(c), Place.about(c)).later())]).collect(),
             Page::Sound => [Volume, Fm, Psg, Dac, Chip, Quick].map(set).into(),
             Page::Controls => {
                 let press = |line: Line, who: usize, name: String| if self.waiting == Some((line, who)) { tr("Appuyez…").into() } else { name };
