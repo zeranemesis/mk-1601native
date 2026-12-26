@@ -209,7 +209,8 @@ fn the_letters_of_windows_are_read() {
     for n in ["segoeui.ttf", "seguisb.ttf"] {
         let Ok(d) = std::fs::read(std::path::Path::new(&d).join("Fonts").join(n)) else { println!("pas de {n} ici"); continue };
         let f = Font::new(d).unwrap();
-        for c in ('!'..='~').chain("éèàçÉ×…".chars()) { let m = f.letter(c, 40.0); assert!(f.glyph(c) != Some(0) && m.step > 3.0 && m.cover.iter().any(|&v| v > 250), "{n} {c}"); }
+        // Large, so that even the thin bar of `_` covers whole dots.
+        for c in ('!'..='~').chain("éèàçÉ×…".chars()) { let m = f.letter(c, 100.0); assert!(f.glyph(c) != Some(0) && m.step > 3.0 && m.cover.iter().any(|&v| v > 250), "{n} {c}"); }
         println!("{n} lu");
     }
 }
