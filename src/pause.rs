@@ -1,14 +1,14 @@
 //! What the player can do and change, as lines of the menu: over a game with F1, and in the launcher.
 use crate::{cheats::{Cheats, Code}, filter::NAMES, lang::{self, say, tr}, menu::{Act, Clock, Info, Is, Keys, Menu, Page, Prize, Row, Shot}, ra::Book,
-    ui::{key_name, Badges, Buttons, Config, Input, Pictures, Slots, AHEAD, BUTTONS, CHIP, CPU, DEAD, FAST, FORCE, PLACE, PLACES, PLAYERS, USUAL, WIDE, XBOX}};
+    ui::{key_name, Badges, Buttons, Config, Input, Pictures, Slots, AHEAD, BUTTONS, CHIP, CPU, DEAD, FAST, FORCE, PLACE, PLACES, PLAYERS, USUAL, XBOX}};
 
 /// A setting.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Set { Full, Volume, Filter, Force, Curve, Melt, Exact, Wide, Sync, Tint, All, Chip, Fm, Psg, Dac, Quick, Cpu, Ahead, Fast, Place, Resume, Six, Second, Mouse, Dead, Covers, Language, Reset, Own }
+enum Set { Full, Volume, Filter, Force, Curve, Melt, Exact, Sync, Tint, All, Chip, Fm, Psg, Dac, Quick, Cpu, Ahead, Fast, Place, Resume, Six, Second, Mouse, Dead, Covers, Language, Reset, Own }
 impl Set {
     fn name(self) -> &'static str {
         match self {
-            Set::Full => tr("Plein écran"), Set::Volume => tr("Volume"), Set::Filter => tr("Filtre"), Set::Force => tr("Lissage"), Set::Curve => tr("Tube bombé"), Set::Melt => tr("Fondre les trames"), Set::Exact => tr("Pixels entiers"), Set::Wide => tr("Largeur"),
+            Set::Full => tr("Plein écran"), Set::Volume => tr("Volume"), Set::Filter => tr("Filtre"), Set::Force => tr("Lissage"), Set::Curve => tr("Tube bombé"), Set::Melt => tr("Fondre les trames"), Set::Exact => tr("Pixels entiers"),
             Set::Sync => tr("Image calée sur l'écran"), Set::Tint => tr("Couleurs de la console"), Set::All => tr("Sprites sans clignoter"), Set::Chip => tr("Modèle de console"), Set::Fm => tr("Synthèse FM"), Set::Psg => tr("Sons simples (PSG)"), Set::Dac => tr("Voix et batterie"),
             Set::Quick => tr("Son sans retard"), Set::Cpu => tr("Processeur"), Set::Ahead => tr("Réponse des boutons"), Set::Fast => tr("Avance rapide"), Set::Place => tr("Région"), Set::Resume => tr("Reprendre où j'ai quitté"), Set::Six => tr("Manette à 6 boutons"),
             Set::Second => tr("Clavier pour"), Set::Mouse => tr("Souris ou pistolet"), Set::Dead => tr("Zone morte du stick"), Set::Covers => tr("Jaquettes (Internet)"), Set::Language => "Langue / Language", Set::Reset => tr("Réglages d'origine"), Set::Own => tr("Réglages à part pour ce jeu"),
@@ -26,7 +26,6 @@ impl Set {
             Set::Curve => tr("Pour le filtre « Télé à tube, halo ». Se voit en revenant au jeu."),
             Set::Melt => tr("Les damiers de points deviennent de vraies transparences."),
             Set::Exact => tr("Image plus petite, mais tous les pixels ont la même taille."),
-            Set::Wide => tr("Montre plus de décor sur les côtés, selon les jeux."),
             Set::Sync => tr("Défilements réguliers. Sans ce réglage, la carte graphique ne sert pas."),
             Set::Tint => tr("Sans ce réglage, elles sont plus vives."),
             Set::All => tr("Montre tous les personnages. La console en cache quand il y en a trop."),
@@ -61,7 +60,7 @@ impl Set {
     fn choice(self, c: &mut Config) -> Option<(&mut u8, Vec<String>)> {
         let words = |l: &[&'static str]| l.iter().map(|w| tr(w).to_string()).collect();
         Some(match self {
-            Set::Filter => (&mut c.filter, words(&NAMES)), Set::Force => (&mut c.force, words(&FORCE)), Set::Wide => (&mut c.wide, words(&WIDE)), Set::Chip => (&mut c.chip, words(&CHIP)), Set::Cpu => (&mut c.cpu, words(&CPU.map(|c| c.0))), Set::Ahead => (&mut c.ahead, words(&AHEAD)),
+            Set::Filter => (&mut c.filter, words(&NAMES)), Set::Force => (&mut c.force, words(&FORCE)), Set::Chip => (&mut c.chip, words(&CHIP)), Set::Cpu => (&mut c.cpu, words(&CPU.map(|c| c.0))), Set::Ahead => (&mut c.ahead, words(&AHEAD)),
             Set::Fast => (&mut c.fast, FAST.map(|n| format!("×{n}")).into()), Set::Place => (&mut c.place, words(&PLACE)), Set::Second => (&mut c.second, words(&PLAYERS)), Set::Dead => (&mut c.dead, words(&DEAD.map(|d| d.0))), Set::Language => (&mut c.lang, words(&lang::NAMES)), _ => return None,
         })
     }
@@ -120,7 +119,7 @@ impl Board {
             Page::Picture => {
                 let cards = [[tr("Pixels nets"), tr("Comme les données"), tr("du jeu")], [tr("Lissé"), tr("Contours arrondis"), "xBR"], [tr("Télé"), tr("Lignes et halo"), tr("d'un tube")]];
                 let mut l = vec![(Line::Looks, Row::new("", Is::Cards(cards.map(|c| c.map(String::from)), LOOKS.iter().position(|&f| f == c.filter)), Filter.about(c)))];
-                l.extend([Filter, Force, Curve, Melt, Full, Wide, Exact, Tint, All].map(set));
+                l.extend([Filter, Force, Curve, Melt, Full, Exact, Tint, All].map(set));
                 if self.playing { l.extend([Own, Reset, Language].map(set)); }
                 l
             }

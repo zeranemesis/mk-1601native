@@ -142,7 +142,6 @@ pub const CPU: [(&str, u32); 4] = [("D'origine", 7), ("×1,4", 5), ("×1,75", 4)
 pub const PLACE: [&str; 4] = ["Celle du jeu", "USA (60 Hz)", "Japon (60 Hz)", "Europe (50 Hz)"];
 pub const AHEAD: [&str; 4] = ["D'origine", "1 image plus tôt", "2 images plus tôt", "3 images plus tôt"];
 pub const CHIP: [&str; 3] = ["Comme la console", "Modèle 1 (rugueux)", "Clair"];
-pub const WIDE: [&str; 3] = ["D'origine", "16:9, jeux connus", "16:9, tous les jeux"];
 /// For the smooth edges, in 4ths.
 pub const FORCE: [&str; 4] = ["Léger", "Moyen", "Fort", "Total"];
 /// How far a stick goes before it counts, in 32768ths.
@@ -166,8 +165,8 @@ pub struct Config {
     /// Colours as the console gives them; every sprite shown; sound smoothed by the console; pads with six buttons; the
     /// mouse of the PC is the one of the console, or its gun, in the games that know them.
     pub tint: bool, pub all: bool, pub six: bool, pub mouse: bool,
-    /// Numbers in `CHIP`, `WIDE`, `FORCE`, `DEAD`; volumes of the voices, of the simple chip and of the samples, 0 to 10.
-    pub chip: u8, pub wide: u8, pub force: u8, pub dead: u8, pub fm: u8, pub psg: u8, pub dac: u8,
+    /// Numbers in `CHIP`, `FORCE`, `DEAD`; volumes of the voices, of the simple chip and of the samples, 0 to 10.
+    pub chip: u8, pub force: u8, pub dead: u8, pub fm: u8, pub psg: u8, pub dac: u8,
     /// Patterns of dots melted into colours; dots all of the same size; the rounded glass of the tube.
     pub melt: bool, pub exact: bool, pub curve: bool,
     /// Buttons of the pads, 0 for the usual one, else 1 more than their number: like those of the Xbox, and others. Those that fire by themselves.
@@ -192,10 +191,10 @@ pub struct Config {
 /// The buttons that a pad can move, in the order of `BUTTONS`.
 pub type Buttons = [u8; 8];
 /// What a game can have for itself.
-macro_rules! own { ($a:expr, $b:expr) => { own!($a, $b; filter cpu place ahead fast tint all six mouse chip wide force dead fm psg dac melt exact curve pads auto keys second) }; ($a:expr, $b:expr; $($f:ident)*) => { $($a.$f = $b.$f;)* } }
+macro_rules! own { ($a:expr, $b:expr) => { own!($a, $b; filter cpu place ahead fast tint all six mouse chip force dead fm psg dac melt exact curve pads auto keys second) }; ($a:expr, $b:expr; $($f:ident)*) => { $($a.$f = $b.$f;)* } }
 impl Default for Config {
     fn default() -> Config {
-        Config { dir: PathBuf::new(), mods: PathBuf::new(), full: true, filter: 0, cpu: 0, place: 0, ahead: 0, fast: 1, lang: 0, tint: true, all: false, six: true, mouse: false, chip: 0, wide: 0, force: 2, dead: 1, fm: 10, psg: 10, dac: 10, melt: false, exact: false, curve: true, pads: [[0; 8]; 2], auto: 0, quick: true, resume: true, sync: true, covers: true, second: 0, volume: 10, keys: [0; 12], favorites: vec![], recents: vec![],
+        Config { dir: PathBuf::new(), mods: PathBuf::new(), full: true, filter: 0, cpu: 0, place: 0, ahead: 0, fast: 1, lang: 0, tint: true, all: false, six: true, mouse: false, chip: 0, force: 2, dead: 1, fm: 10, psg: 10, dac: 10, melt: false, exact: false, curve: true, pads: [[0; 8]; 2], auto: 0, quick: true, resume: true, sync: true, covers: true, second: 0, volume: 10, keys: [0; 12], favorites: vec![], recents: vec![],
             user: String::new(), token: String::new(), waiting: vec![], ask: None, said: String::new(), all_games: None }
     }
 }
@@ -222,7 +221,6 @@ impl Config {
                 // Before 0.3 there were two choices only.
                 "adouci" => c.chip = if v == "1" { 0 } else { 2 },
                 "puce" => c.chip = below(CHIP.len(), 0),
-                "large" => c.wide = below(WIDE.len(), 0),
                 "lissage" => c.force = below(FORCE.len(), 2),
                 "zone_morte" => c.dead = below(DEAD.len(), 1),
                 "volume_fm" => c.fm = below(11, 10),
@@ -258,8 +256,8 @@ impl Config {
     /// What a game can have for itself.
     fn tuned(&self) -> String {
         let list = |l: &[u8]| l.iter().map(u8::to_string).collect::<Vec<_>>().join(" ");
-        format!("filtre={}\nprocesseur={}\nregion={}\navance={}\nrapide={}\ncouleurs_console={}\nsprites_tous={}\nsix_boutons={}\nsouris={}\npuce={}\nlarge={}\nlissage={}\nzone_morte={}\nvolume_fm={}\nvolume_psg={}\nvolume_voix={}\nfondu={}\npixels_entiers={}\nbombe={}\nboutons_xbox={}\nboutons_autres={}\ntir_auto={}\nclavier_joueur_2={}\ntouches={}\n",
-            self.filter, self.cpu, self.place, self.ahead, self.fast, self.tint as u8, self.all as u8, self.six as u8, self.mouse as u8, self.chip, self.wide, self.force, self.dead, self.fm, self.psg, self.dac, self.melt as u8, self.exact as u8, self.curve as u8, list(&self.pads[0]), list(&self.pads[1]), self.auto, self.second, self.keys.map(|k| k.to_string()).join(" "))
+        format!("filtre={}\nprocesseur={}\nregion={}\navance={}\nrapide={}\ncouleurs_console={}\nsprites_tous={}\nsix_boutons={}\nsouris={}\npuce={}\nlissage={}\nzone_morte={}\nvolume_fm={}\nvolume_psg={}\nvolume_voix={}\nfondu={}\npixels_entiers={}\nbombe={}\nboutons_xbox={}\nboutons_autres={}\ntir_auto={}\nclavier_joueur_2={}\ntouches={}\n",
+            self.filter, self.cpu, self.place, self.ahead, self.fast, self.tint as u8, self.all as u8, self.six as u8, self.mouse as u8, self.chip, self.force, self.dead, self.fm, self.psg, self.dac, self.melt as u8, self.exact as u8, self.curve as u8, list(&self.pads[0]), list(&self.pads[1]), self.auto, self.second, self.keys.map(|k| k.to_string()).join(" "))
     }
     pub fn write(&self) -> String {
         let mut t = format!("dossier={}\ndossier_mods={}\necran_entier={}\nlangue={}\nsynchro={}\njaquettes={}\nson_court={}\nreprise={}\nvolume={}\ncompte={}\njeton={}\n", self.dir.display(), self.mods.display(), self.full as u8, self.lang, self.sync as u8, self.covers as u8, self.quick as u8, self.resume as u8, self.volume, self.user, self.token);

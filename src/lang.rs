@@ -148,10 +148,6 @@ const MENU: &[[&str; 5]] = &[
     ["Les damiers de points deviennent de vraies transparences.", "Checkered dots become true transparency.", "Los puntos alternados se vuelven transparencias.", "Punktmuster werden zu echter Transparenz.", "I puntini alternati diventano vere trasparenze."],
     ["Pixels entiers", "Whole pixels", "Píxeles enteros", "Ganze Pixel", "Pixel interi"],
     ["Image plus petite, mais tous les pixels ont la même taille.", "A smaller picture, but all pixels have the same size.", "Imagen más pequeña, pero todos los píxeles son iguales.", "Kleineres Bild, aber alle Pixel sind gleich groß.", "Immagine più piccola, ma con pixel tutti uguali."],
-    ["Largeur", "Width", "Ancho", "Breite", "Larghezza"],
-    ["Montre plus de décor sur les côtés, selon les jeux.", "Shows more at the sides, depending on the game.", "Muestra más decorado a los lados, según el juego.", "Zeigt je nach Spiel mehr an den Seiten.", "Mostra più scenario ai lati, secondo il gioco."],
-    ["16:9, jeux connus", "16:9, known games", "16:9, juegos conocidos", "16:9, bekannte Spiele", "16:9, giochi noti"],
-    ["16:9, tous les jeux", "16:9, all games", "16:9, todos los juegos", "16:9, alle Spiele", "16:9, tutti i giochi"],
     ["Image calée sur l'écran", "Sync to the screen", "Seguir la pantalla", "Im Takt des Bildschirms", "Segui lo schermo"],
     ["Défilements réguliers. Sans ce réglage, la carte graphique ne sert pas.", "Even scrolling. When off, the graphics card is not used.", "Desplazamiento regular. Sin él, no se usa la tarjeta gráfica.", "Gleichmäßiges Scrollen. Ausgeschaltet ohne Grafikkarte.", "Scorrimento regolare. Se spento, non usa la scheda grafica."],
     ["Couleurs de la console", "Colours of the console", "Colores de la consola", "Farben der Konsole", "Colori della console"],
@@ -309,7 +305,7 @@ mod tests {
         let code = include_str!("pause.rs").split("#[cfg(test)]").next().unwrap();
         for start in ["tr(\"", "say!(\""] { for t in code.split(start).skip(1) { known(t.split('"').next().unwrap()); } }
         // Names that are the same everywhere stay out of the table.
-        for t in filter::NAMES.into_iter().chain(ui::AHEAD).chain(ui::CHIP).chain(ui::WIDE).chain(ui::FORCE).chain(ui::PLAYERS).chain(ui::DEAD.map(|d| d.0)) { known(t); }
+        for t in filter::NAMES.into_iter().chain(ui::AHEAD).chain(ui::CHIP).chain(ui::FORCE).chain(ui::PLAYERS).chain(ui::DEAD.map(|d| d.0)) { known(t); }
         for t in ui::XBOX.into_iter().chain(ui::BUTTONS).filter(|t| t.len() > 5) { known(t); }
     }
 

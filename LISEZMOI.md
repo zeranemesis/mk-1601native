@@ -32,15 +32,12 @@ un jeu sans image garde une boîte à son nom.
 
 ## Image et écran
 
-Page Affichage. Filtres, trames et largeur sont coupés au départ, pour garder l'image d'origine.
+Page Affichage. Filtres et trames sont coupés au départ, pour garder l'image d'origine.
 
 - Filtre : pixels nets, lissé (xBR, avec sa force dans Lissage), télé cathodique, écran LCD, et télé à tube avec halo, bandes de couleur
   et verre bombé (Tube bombé, coupé, le rend plat). Ce dernier demande la carte graphique ; sans elle, c'est la télé cathodique simple qui sert.
   Une capture d'écran prise avec lui montre aussi la télé cathodique simple.
 - Fondre les trames : les damiers et les colonnes de points que la télévision mélangeait deviennent de vraies couleurs.
-- Largeur : 16:9 montre 56 points de décor de plus de chaque côté (48 pour les jeux en 256 points). Le jeu n'en sait rien : selon les jeux, on y voit
-  la suite du décor, un ancien décor, ou des personnages qui apparaissent d'un coup. « Jeux connus » ne l'applique qu'à ceux signalés comme
-  marchant ainsi (Streets of Rage, Thunder Force IV, World of Illusion). Il vaut mieux le régler jeu par jeu.
 - Pixels entiers : image un peu plus petite, dont tous les points ont la même taille.
 - Image calée sur l'écran (page Fluidité) : l'image passe par la carte graphique (Direct3D 9), au rythme exact de l'écran : ni déchirure, ni à-coup.
   Il s'adapte tout seul aux écrans dont la fréquence ne va pas avec le jeu, et couper ce réglage revient à l'ancien affichage.

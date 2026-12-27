@@ -219,9 +219,8 @@ const fn fit(cw: i32, ch: i32, (a, b): (i32, i32)) -> (i32, i32, i32, i32) {
 }
 /// Shape of the menus.
 const MENUS: (i32, i32) = (16, 9);
-/// Shape of a picture: the console fills the same place of the television with 256 or 320 dots, and more on
-/// both sides when the picture is made for wide screens.
-fn shape(s: &Source) -> (i32, i32) { match s.w { 432 => (2765, 7 * s.h as i32), 352 => (2816, 7 * s.h as i32), _ => (2048, 7 * s.h as i32) } }
+/// Shape of a picture: the console fills the same place of the television with 256 or 320 dots.
+fn shape(s: &Source) -> (i32, i32) { (2048, 7 * s.h as i32) }
 /// Where it goes. `exact`: all its dots of the same size, if there is room.
 fn place(cw: i32, ch: i32, s: &Source, exact: bool) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = fit(cw, ch, shape(s));
@@ -678,8 +677,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             Err(_) => w.say(tr("ETAT ILLISIBLE")),
         }
     };
-    let known = crate::vdp::known_wide(&c.rom);
-    let look = |cfg: &Config| Look { tint: cfg.tint, all: cfg.all, wide: cfg.wide == 2 || cfg.wide == 1 && known, chip: cfg.chip, loud: [cfg.fm, cfg.psg, cfg.dac].map(i32::from), six: cfg.six, turn: ui::CPU[cfg.cpu as usize].1 };
+    let look = |cfg: &Config| Look { tint: cfg.tint, all: cfg.all, chip: cfg.chip, loud: [cfg.fm, cfg.psg, cfg.dac].map(i32::from), six: cfg.six, turn: ui::CPU[cfg.cpu as usize].1 };
     let mut looks = look(cfg);
     let device = crate::ports::device(&c.rom);
     if let Ok(t) = std::fs::read_to_string(save_path(id, "codes")) { c.cheat(Cheats::read(&t)); }
@@ -922,7 +920,7 @@ pub fn launcher(dir: Option<&Path>) {
             if preview.as_ref().map(|p| &p.0) != chosen { preview = None; }
             if let (None, Some(e), true) = (&preview, chosen, l.still > 30) {
                 let mut c = open(e, l.cfg.place);
-                if let Ok(c) = &mut c { c.look(&Look { tint: l.cfg.tint, all: l.cfg.all, wide: false, chip: 2, loud: [10; 3], six: l.cfg.six, turn: 7 }); }
+                if let Ok(c) = &mut c { c.look(&Look { tint: l.cfg.tint, all: l.cfg.all, chip: 2, loud: [10; 3], six: l.cfg.six, turn: 7 }); }
                 // Where the player left, if there is a state.
                 resumed = c.as_mut().is_ok_and(|c| l.cfg.resume && std::fs::read(left_path(&e.id())).is_ok_and(|d| c.load(&d).is_ok()) || latest(&e.id()).is_some_and(|k| read_state(&e.id(), k).is_ok_and(|d| c.load(&d.0).is_ok())));
                 crash::playing(&e.name, None);
