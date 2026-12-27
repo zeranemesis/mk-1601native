@@ -329,13 +329,13 @@ impl Toast {
 /// The picture kept with a state, of the size of the screen of the console.
 pub struct Slot { pub shot: Vec<u32>, pub wide: usize, /** Seconds since then. */ pub age: u64 }
 pub type Slots = [Option<Slot>; SLOTS];
-/// Two notes go up when a state is saved, down when it comes back, for `n` samples of `rate` a second.
-pub fn chime(up: bool, rate: u32) -> Vec<[i16; 2]> {
+/// Two notes going up, for an achievement, `rate` samples a second.
+pub fn chime(rate: u32) -> Vec<[i16; 2]> {
     let n = rate / 5;
     (0..n).map(|k| {
         let first = k < n / 3;
         let t = (if first { k } else { k - n / 3 }) as f32 / rate as f32;
-        let v = (t * if first == up { 784.0 } else { 1175.0 } * std::f32::consts::TAU).sin() * (-t * 22.0).exp() * 5000.0;
+        let v = (t * if first { 784.0 } else { 1175.0 } * std::f32::consts::TAU).sin() * (-t * 22.0).exp() * 5000.0;
         [v as i16; 2]
     }).collect()
 }
@@ -1043,7 +1043,7 @@ mod tests {
             let mut n = 0;
             while t.draw(&mut old.clone(), w, &Badges::new()) { n += 1; assert!(n < 400); }
         }
-        let c = chime(true, 48000);
+        let c = chime(48000);
         assert!(c.len() == 9600 && c.iter().any(|s| s[0] > 2000) && c[9599][0].abs() < 700);
     }
 

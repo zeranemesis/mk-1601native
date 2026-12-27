@@ -658,7 +658,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         for j in 0..SHOT.1 { for i in 0..SHOT.0 { d.extend(&s.small(i, j, SHOT.0, SHOT.1).to_le_bytes()[..3]); } }
         if write_whole(&state_path(id, slot), &d).is_err() { return w.say(tr("ETAT NON SAUVE")); }
         w.effect = Some(ui::Effect::saved(slot, w.shot(&c.screen.source())));
-        w.voice = ui::chime(true, RATE);
+        w.voice = crate::menu::saved(RATE);
     };
     let load = |w: &mut Window, c: &mut Console, slot: usize| {
         match read_state(id, slot).map(|d| { let before = w.shot(&c.screen.source()); (before, c.load(&d.0)) }) {
@@ -669,7 +669,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
                 c.play([0; 4], false);
                 w.effect = Some(ui::Effect::loaded(slot, before, w.shot(&c.screen.source())));
                 c.take(&now);
-                w.voice = ui::chime(false, RATE);
+                w.voice = crate::menu::loaded(RATE);
                 w.ra.book.restart();
             }
             Ok((_, Err(why))) => w.say(why),
@@ -815,7 +815,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             count += 1;
             // Going back plays again what was played: nothing to win there.
             if back { continue; }
-            if c.codes.active() == 0 && w.ra.frame(c, cfg) { w.voice = ui::chime(true, RATE); keep(cfg, id); }
+            if c.codes.active() == 0 && w.ra.frame(c, cfg) { w.voice = ui::chime(RATE); keep(cfg, id); }
             if count % Rewind::EVERY == 0 { past.push(c); }
         }
         let usual = !fast && !back && !single && slow == 1;

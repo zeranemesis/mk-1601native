@@ -92,11 +92,14 @@ pub enum Act {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Spot { Page(usize), Row(usize), Less(usize), Cell(usize, usize), Card(usize, usize), Bar(usize), Shot(usize), Way(usize) }
 
-/// The time played, and the pictures shown a second.
 /// The small sound of the menu as it opens over a game: two soft notes, `rate` samples a second. dolnative has the same.
+pub fn opening(rate: u32) -> Vec<[i16; 2]> { notes(rate, 587.33, 880.0) }
+/// A state is saved: higher, and up. It comes back: the same notes down.
+pub fn saved(rate: u32) -> Vec<[i16; 2]> { notes(rate, 880.0, 1318.51) }
+pub fn loaded(rate: u32) -> Vec<[i16; 2]> { notes(rate, 1318.51, 880.0) }
 /// A little silence comes first: what waited for the sound card may run out while the first picture of the menu is made.
 /// Some more comes last: a card that runs dry may keep the end, and play it once the game goes on.
-pub fn opening(rate: u32) -> Vec<[i16; 2]> {
+fn notes(rate: u32, first: f32, second: f32) -> Vec<[i16; 2]> {
     const LONG: f32 = 0.26;
     let lead = (rate / 50) as usize;
     vec![[0; 2]; lead].into_iter().chain((0..(LONG * rate as f32) as u32).map(|k| {
@@ -106,10 +109,11 @@ pub fn opening(rate: u32) -> Vec<[i16; 2]> {
             let turn = std::f32::consts::TAU * f * u;
             if u > 0.0 { (turn.sin() + 0.2 * (2.0 * turn).sin()) * (u / 0.004).min(1.0) * (-u / 0.05).exp() } else { 0.0 }
         };
-        [((note(587.33, 0.0) + note(880.0, 0.06)) * 0.16 * ((LONG - t) / 0.02).min(1.0) * 32767.0) as i16; 2]
+        [((note(first, 0.0) + note(second, 0.06)) * 0.16 * ((LONG - t) / 0.02).min(1.0) * 32767.0) as i16; 2]
     })).chain(vec![[0; 2]; 5 * lead]).collect()
 }
 
+/// The time played, and the pictures shown a second.
 #[derive(Default)]
 pub struct Clock { played: Duration, rate: f32, count: u32, since: Duration, last: Option<Instant> }
 impl Clock {
@@ -1118,15 +1122,16 @@ mod tests {
     }
 
     #[test]
-    fn it_opens_with_a_small_sound() {
-        for rate in [32000, 44100, 48000] {
-            let l = opening(rate);
+    fn small_sounds_open_save_and_load() {
+        for (rate, sound) in [32000, 44100, 48000].into_iter().flat_map(|r| [opening, saved, loaded].map(|s| (r, s))) {
+            let l = sound(rate);
             let most = l.iter().map(|s| s[0].unsigned_abs()).max().unwrap();
             assert!((370..390).contains(&(l.len() as u32 * 1000 / rate)));
             // Heard, but under the game; it starts and ends without a click.
             assert!((3000..9000).contains(&most), "{most}");
             assert!(l[0] == [0; 2] && l[l.len() - 1][0].abs() < 50);
         }
+        assert!(opening(48000) != saved(48000) && saved(48000) != loaded(48000));
     }
 
     /// `MENU_IMAGES=folder`: every page, to be looked at.
