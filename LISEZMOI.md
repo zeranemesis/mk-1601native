@@ -12,6 +12,13 @@ Un seul programme Windows, sans installation : `target/release/mk-1601native.exe
   gâchettes pour accélérer et remonter le temps, Back + Start pour le menu.
 - La région vient du nom du fichier (USA, Japon, Europe), sinon du jeu ; un réglage permet de l'imposer.
 
+## Linux
+
+Le même programme : décompresser `mk-1601native-linux-x64.tar.gz`, puis lancer `./mk-1601native`. Pour le compiler soi-même, `./livraison-linux.sh` (Rust suffit) fait cette archive dans `dist`.
+Il faut un PC 64 bits et SDL2, présent sur presque toutes les distributions (Debian et Ubuntu : `sudo apt install libsdl2-2.0-0`).
+En plus, selon l'usage : libcurl pour les succès, jaquettes et mods, `bsdtar` pour les mods en 7z ou rar (`libarchive-tools`), libwebp pour certaines images.
+Là où ces pages disent `%APPDATA%\mk-1601native`, c'est `~/.local/share/mk-1601native`.
+
 ## Mods
 
 Dans le lanceur, choisir un jeu puis MODS. Un mod est soit un patch (IPS, BPS, UPS, xdelta), appliqué en mémoire, soit un jeu entier modifié.
@@ -39,7 +46,7 @@ Page Affichage. Filtres et trames sont coupés au départ, pour garder l'image d
   Une capture d'écran prise avec lui montre aussi la télé cathodique simple.
 - Fondre les trames : les damiers et les colonnes de points que la télévision mélangeait deviennent de vraies couleurs.
 - Pixels entiers : image un peu plus petite, dont tous les points ont la même taille.
-- Image calée sur l'écran (page Fluidité) : l'image passe par la carte graphique (Direct3D 9), au rythme exact de l'écran : ni déchirure, ni à-coup.
+- Image calée sur l'écran (page Fluidité) : l'image passe par la carte graphique (Direct3D 9), au rythme exact de l'écran : ni déchirure, ni à-coup. Les touches sont alors lues au dernier moment avant l'affichage.
   Il s'adapte tout seul aux écrans dont la fréquence ne va pas avec le jeu, et couper ce réglage revient à l'ancien affichage.
 
 ## En cas de plantage
@@ -120,7 +127,7 @@ ni du Z80, ni de la puce SVP de Virtua Racing.
 | `console.rs`, `filter.rs`, `ui.rs`, `win.rs`, `zip.rs`, `png.rs` | états, filtres, menus, fenêtre, archives, images |
 | `ports.rs` | adaptateurs à 4 manettes, souris, pistolets |
 | `heart.rs`, `master.rs` | boîtier HeartBeat ; jeux Master System sur cartouche Mega Drive |
-| `gpu.rs`, `tube.hlsl`, `audio.rs` | carte graphique et ses filtres ; son à délai court |
+| `gpu.rs`, `tube.hlsl`, `late.rs`, `audio.rs` | carte graphique et ses filtres ; moment où les touches sont lues ; son à délai court |
 | `art.rs`, `crash.rs`, `delta.rs` | jaquettes ; rapport de plantage ; patchs xdelta |
 | `cheats.rs` | codes Game Genie et Action Replay |
 | `lang.rs` | textes en cinq langues |

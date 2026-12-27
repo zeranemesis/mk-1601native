@@ -11,13 +11,13 @@ const LOOK: usize = 1 << 14;
 
 #[cfg(windows)]
 unsafe fn executable(size: usize) -> *mut u8 {
-    #[link(name = "kernel32")]
+    #[cfg_attr(windows, link(name = "kernel32"))]
     extern "system" { fn VirtualAlloc(at: usize, size: usize, kind: u32, how: u32) -> *mut u8; }
     VirtualAlloc(0, size, 0x3000, 0x40)
 }
 #[cfg(windows)]
 unsafe fn give_back(p: *mut u8, _: usize) {
-    #[link(name = "kernel32")]
+    #[cfg_attr(windows, link(name = "kernel32"))]
     extern "system" { fn VirtualFree(at: *mut u8, size: usize, kind: u32) -> i32; }
     VirtualFree(p, 0, 0x8000);
 }
