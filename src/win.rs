@@ -701,6 +701,8 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
     let mut behind = (None, vec![]);
     let (mut screen, mut clock) = (vec![], Clock::default());
     let (mut tick, mut combo) = (0u32, false);
+    // The window was in front on the last picture of the game.
+    let mut was_front = false;
     // Pictures shown for each one played, and whether the player asks for them one by one.
     let (mut slow, mut single) = (1u32, false);
     // Buttons still down since a menu: not for the game until they are released.
@@ -760,7 +762,10 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         // Keys the game uses are left to it.
         let used = w.keys;
         let free = |k: u16| !used.contains(&k);
-        match w.input.key { Some(0x74) if free(0x74) => save(w, c, slot), Some(0x76) if free(0x76) => load(w, c, slot), Some(0x7B) if free(0x7B) => { let shot = w.shot(&c.screen.source()); w.say(&capture(&title, shot)); } _ => {} }
+        match w.input.key { Some(0x74) if free(0x74) => save(w, c, slot), Some(0x76) if free(0x76) => load(w, c, slot),
+            // The next place for F5 and F7.
+            Some(0x75) if free(0x75) => { slot = (slot + 1) % ui::SLOTS; w.say(&say!("EMPLACEMENT {}: {}", slot + 1, tr(if state_path(id, slot).is_file() { "OCCUPE" } else { "VIDE" }))); }
+            Some(0x7B) if free(0x7B) => { let shot = w.shot(&c.screen.source()); w.say(&capture(&title, shot)); } _ => {} }
         // F8: slower, then as usual; F9: one picture more.
         let mut one = false;
         match w.input.key {
@@ -784,7 +789,10 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         let (back, fast) = (held(0x08, w.pad.pull[0]), held(0x09, w.pad.pull[1]));
         // F1 or Escape, or Mode and Start together on a pad.
         let both = w.pad.both;
-        if w.input.f1 || w.input.back || both && !combo { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; behind.0 = None; clock.rest(); w.voice = crate::menu::opening(RATE); pause = Some(Pause::new(title.clone(), if cfg.covers { e.name.clone() } else { String::new() }, slots(id), slot, c.codes.clone(), cfg, both)); }
+        // Going to another window opens the menu, if the player wants it.
+        let left = was_front && !front && cfg.rest;
+        was_front = front;
+        if w.input.f1 || w.input.back || both && !combo || left { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; behind.0 = None; clock.rest(); w.voice = crate::menu::opening(RATE); pause = Some(Pause::new(title.clone(), if cfg.covers { e.name.clone() } else { String::new() }, slots(id), slot, c.codes.clone(), cfg, both)); }
         combo = both;
         let keys = std::array::from_fn(|k| b[k] & !stale[k]);
         if !back && !fast && (single && !one || !single && tick % slow != 0) {

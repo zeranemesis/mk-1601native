@@ -175,6 +175,7 @@ pub struct Config {
     pub quick: bool, pub resume: bool,
     /// Pictures follow the screen, through the graphics card; covers of the games are asked from the Internet.
     pub sync: bool, pub covers: bool,
+    /** The game stops while another window is in front. */ pub rest: bool,
     /** Who has the keyboard, from 0. */ pub second: u8,
     /// 0 to 10.
     pub volume: u8,
@@ -194,7 +195,7 @@ pub type Buttons = [u8; 8];
 macro_rules! own { ($a:expr, $b:expr) => { own!($a, $b; filter cpu place ahead fast tint all six mouse chip force dead fm psg dac melt exact curve pads auto keys second) }; ($a:expr, $b:expr; $($f:ident)*) => { $($a.$f = $b.$f;)* } }
 impl Default for Config {
     fn default() -> Config {
-        Config { dir: PathBuf::new(), mods: PathBuf::new(), full: true, filter: 0, cpu: 0, place: 0, ahead: 0, fast: 1, lang: 0, tint: true, all: false, six: true, mouse: false, chip: 0, force: 2, dead: 1, fm: 10, psg: 10, dac: 10, melt: false, exact: false, curve: true, pads: [[0; 8]; 2], auto: 0, quick: true, resume: true, sync: true, covers: true, second: 0, volume: 10, keys: [0; 12], favorites: vec![], recents: vec![],
+        Config { dir: PathBuf::new(), mods: PathBuf::new(), full: true, filter: 0, cpu: 0, place: 0, ahead: 0, fast: 1, lang: 0, tint: true, all: false, six: true, mouse: false, chip: 0, force: 2, dead: 1, fm: 10, psg: 10, dac: 10, melt: false, exact: false, curve: true, pads: [[0; 8]; 2], auto: 0, quick: true, resume: true, sync: true, covers: true, rest: true, second: 0, volume: 10, keys: [0; 12], favorites: vec![], recents: vec![],
             user: String::new(), token: String::new(), waiting: vec![], ask: None, said: String::new(), all_games: None }
     }
 }
@@ -236,6 +237,7 @@ impl Config {
                 "six_boutons" => c.six = v == "1",
                 "souris" => c.mouse = v == "1",
                 "synchro" => c.sync = v == "1",
+                "pause" => c.rest = v == "1",
                 "jaquettes" => c.covers = v == "1",
                 "clavier_joueur_2" => c.second = below(4, 0),
                 "volume" => c.volume = below(11, 10),
@@ -260,7 +262,7 @@ impl Config {
             self.filter, self.cpu, self.place, self.ahead, self.fast, self.tint as u8, self.all as u8, self.six as u8, self.mouse as u8, self.chip, self.force, self.dead, self.fm, self.psg, self.dac, self.melt as u8, self.exact as u8, self.curve as u8, list(&self.pads[0]), list(&self.pads[1]), self.auto, self.second, self.keys.map(|k| k.to_string()).join(" "))
     }
     pub fn write(&self) -> String {
-        let mut t = format!("dossier={}\ndossier_mods={}\necran_entier={}\nlangue={}\nsynchro={}\njaquettes={}\nson_court={}\nreprise={}\nvolume={}\ncompte={}\njeton={}\n", self.dir.display(), self.mods.display(), self.full as u8, self.lang, self.sync as u8, self.covers as u8, self.quick as u8, self.resume as u8, self.volume, self.user, self.token);
+        let mut t = format!("dossier={}\ndossier_mods={}\necran_entier={}\nlangue={}\nsynchro={}\njaquettes={}\nson_court={}\nreprise={}\npause={}\nvolume={}\ncompte={}\njeton={}\n", self.dir.display(), self.mods.display(), self.full as u8, self.lang, self.sync as u8, self.covers as u8, self.quick as u8, self.resume as u8, self.rest as u8, self.volume, self.user, self.token);
         t += &self.all_games.as_deref().unwrap_or(self).tuned();
         for f in &self.favorites { t += &format!("favori={f}\n"); }
         for r in &self.recents { t += &format!("recent={r}\n"); }
@@ -275,7 +277,7 @@ impl Config {
     pub fn reset(&mut self) {
         let (d, keys, pads, auto) = (Config::default(), self.keys, self.pads, self.auto);
         own!(self, d);
-        (self.keys, self.pads, self.auto, self.volume, self.sync, self.covers, self.quick, self.resume) = (keys, pads, auto, d.volume, d.sync, d.covers, d.quick, d.resume);
+        (self.keys, self.pads, self.auto, self.volume, self.sync, self.covers, self.quick, self.resume, self.rest) = (keys, pads, auto, d.volume, d.sync, d.covers, d.quick, d.resume, d.rest);
     }
     /// Back to the settings of all games.
     pub fn leave(&mut self) { if let Some(g) = self.all_games.take() { own!(self, g); } }

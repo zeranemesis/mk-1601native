@@ -4,13 +4,13 @@ use crate::{cheats::{Cheats, Code}, filter::NAMES, lang::{self, say, tr}, menu::
 
 /// A setting.
 #[derive(Clone, Copy, PartialEq, Debug)]
-enum Set { Full, Volume, Filter, Force, Curve, Melt, Exact, Sync, Tint, All, Chip, Fm, Psg, Dac, Quick, Cpu, Ahead, Fast, Place, Resume, Six, Second, Mouse, Dead, Covers, Language, Reset, Own }
+enum Set { Full, Volume, Filter, Force, Curve, Melt, Exact, Sync, Tint, All, Chip, Fm, Psg, Dac, Quick, Cpu, Ahead, Fast, Rest, Place, Resume, Six, Second, Mouse, Dead, Covers, Language, Reset, Own }
 impl Set {
     fn name(self) -> &'static str {
         match self {
             Set::Full => tr("Plein écran"), Set::Volume => tr("Volume"), Set::Filter => tr("Filtre"), Set::Force => tr("Lissage"), Set::Curve => tr("Tube bombé"), Set::Melt => tr("Fondre les trames"), Set::Exact => tr("Pixels entiers"),
             Set::Sync => tr("Image calée sur l'écran"), Set::Tint => tr("Couleurs de la console"), Set::All => tr("Sprites sans clignoter"), Set::Chip => tr("Modèle de console"), Set::Fm => tr("Synthèse FM"), Set::Psg => tr("Sons simples (PSG)"), Set::Dac => tr("Voix et batterie"),
-            Set::Quick => tr("Son sans retard"), Set::Cpu => tr("Processeur"), Set::Ahead => tr("Réponse des boutons"), Set::Fast => tr("Avance rapide"), Set::Place => tr("Région"), Set::Resume => tr("Reprendre où j'ai quitté"), Set::Six => tr("Manette à 6 boutons"),
+            Set::Quick => tr("Son sans retard"), Set::Cpu => tr("Processeur"), Set::Ahead => tr("Réponse des boutons"), Set::Fast => tr("Avance rapide"), Set::Rest => tr("Pause hors fenêtre"), Set::Place => tr("Région"), Set::Resume => tr("Reprendre où j'ai quitté"), Set::Six => tr("Manette à 6 boutons"),
             Set::Second => tr("Clavier pour"), Set::Mouse => tr("Souris ou pistolet"), Set::Dead => tr("Zone morte du stick"), Set::Covers => tr("Jaquettes (Internet)"), Set::Language => "Langue / Language", Set::Reset => tr("Réglages d'origine"), Set::Own => tr("Réglages à part pour ce jeu"),
         }
     }
@@ -37,6 +37,7 @@ impl Set {
             Set::Cpu => tr("Contre les ralentissements. Quelques jeux peuvent mal le supporter."),
             Set::Ahead => tr("Montre plus tôt l'effet des boutons. Demande un PC plus rapide."),
             Set::Fast => tr("Vitesse quand on tient Tab ou la gâchette droite."),
+            Set::Rest => tr("Le jeu s'arrête quand vous passez à une autre fenêtre."),
             Set::Place => tr("Certains jeux changent selon le pays. 60 Hz est plus rapide que 50."),
             Set::Resume => tr("Garde la partie quand vous quittez, et propose de la reprendre."),
             Set::Six => tr("À couper si un jeu refuse les 6 boutons."),
@@ -52,7 +53,7 @@ impl Set {
     fn switch(self, c: &mut Config) -> Option<&mut bool> {
         Some(match self {
             Set::Full => &mut c.full, Set::Curve => &mut c.curve, Set::Melt => &mut c.melt, Set::Exact => &mut c.exact, Set::Sync => &mut c.sync, Set::Tint => &mut c.tint, Set::All => &mut c.all, Set::Quick => &mut c.quick,
-            Set::Resume => &mut c.resume, Set::Six => &mut c.six, Set::Mouse => &mut c.mouse, Set::Covers => &mut c.covers, _ => return None,
+            Set::Resume => &mut c.resume, Set::Rest => &mut c.rest, Set::Six => &mut c.six, Set::Mouse => &mut c.mouse, Set::Covers => &mut c.covers, _ => return None,
         })
     }
     fn level(self, c: &mut Config) -> Option<&mut u8> { Some(match self { Set::Volume => &mut c.volume, Set::Fm => &mut c.fm, Set::Psg => &mut c.psg, Set::Dac => &mut c.dac, _ => return None }) }
@@ -87,8 +88,8 @@ enum Line { Words, Set(Set), Looks, /** By its number, on the keyboard and on bo
 /// Filters of the three pictures.
 const LOOKS: [u8; 3] = [0, 1, 4];
 /// The other keys, on the keyboard and on the pad.
-fn help() -> [[&'static str; 3]; 9] {
-    [[tr("Menu"), tr("F1 ou Échap"), "Mode + Start"], [tr("Plein écran"), "F11", ""], [tr("Sauver l'état"), "F5", ""], [tr("Charger l'état"), "F7", ""], [tr("Avance rapide"), tr("Tenir Tab"), tr("Gâchette droite")],
+fn help() -> [[&'static str; 3]; 10] {
+    [[tr("Menu"), tr("F1 ou Échap"), "Mode + Start"], [tr("Plein écran"), "F11", ""], [tr("Sauver l'état"), "F5", ""], [tr("Charger l'état"), "F7", ""], [tr("Changer de place"), "F6", ""], [tr("Avance rapide"), tr("Tenir Tab"), tr("Gâchette droite")],
     [tr("Revenir en arrière"), tr("Tenir Retour"), tr("Gâchette gauche")], [tr("Ralenti"), "F8", ""], [tr("Image par image"), "F9", ""], [tr("Photo de l'écran"), "F12", ""]]
 }
 
@@ -123,7 +124,7 @@ impl Board {
                 if self.playing { l.extend([Own, Reset, Language].map(set)); }
                 l
             }
-            Page::Smooth => [Sync, Ahead, Cpu, Fast, Resume].map(set).into_iter().chain([(Line::Set(Place), Row::new(Place.name(), Place.is(c), Place.about(c)).later())]).collect(),
+            Page::Smooth => [Sync, Ahead, Cpu, Fast, Rest, Resume].map(set).into_iter().chain([(Line::Set(Place), Row::new(Place.name(), Place.is(c), Place.about(c)).later())]).collect(),
             Page::Sound => [Volume, Fm, Psg, Dac, Chip, Quick].map(set).into(),
             Page::Controls => {
                 let press = |line: Line, who: usize, name: String| if self.waiting == Some((line, who)) { tr("Appuyez…").into() } else { name };
@@ -348,6 +349,9 @@ mod tests {
         p.c.enter(&own);
         assert!(p.c.filter == 3);
         p.c.leave();
+        // The pause in the background is for all games, and old settings have it.
+        p.act(|i| i.back = true); p.open(Page::Smooth); p.to(Line::Set(Set::Rest)); p.act(|i| i.ok = true);
+        assert!(!p.c.rest && !Config::read(&p.c.write()).rest && !p.c.write_own().is_some_and(|t| t.contains("pause=")) && Config::read("volume=3").rest);
         // Connecting: the password goes to the server only.
         p.act(|i| i.back = true); p.open(Page::Success);
         p.act(|i| i.text = "Moi".into()); p.act(|i| i.ok = true); p.act(|i| i.text = "secrets".into()); p.act(|i| i.erase = true); p.act(|i| i.ok = true); p.act(|i| i.ok = true);
@@ -360,7 +364,7 @@ mod tests {
         assert!(Config::read(&c.write()) == c);
         // Everything but the keys and the account goes back as it was.
         Set::Reset.change(&mut c, false);
-        assert!(c.filter == 0 && c.volume == 10 && c.token == "abc" && c.keys[0] == 0x51 && c.pads[0][0] == 13 && c.auto == 1);
+        assert!(c.rest && c.filter == 0 && c.volume == 10 && c.token == "abc" && c.keys[0] == 0x51 && c.pads[0][0] == 13 && c.auto == 1);
     }
 
     #[test]
@@ -426,6 +430,16 @@ mod tests {
         p.open(Page::Success);
         for _ in 0..40 { p.act(|i| i.down = true); }
         assert_eq!(p.p.wanted(&p.c, &p.b)[0], "1");
+    }
+
+    #[test]
+    fn a_minimized_window_still_has_a_menu() {
+        // The pause opens by itself when the player leaves, even for the desktop: one dot is all the room there is then.
+        let p = Player::new(Default::default(), "");
+        let (book, badges, art) = (Book::default(), Badges::new(), Pictures::new());
+        let mut dots = vec![0; 1];
+        crate::ui::behind(&mut dots, 1, [0, 0, 1, 1], &(vec![0xFF; 1], 1));
+        p.p.draw(&mut dots, 1, &p.c, (&book, &badges, &art), &Clock::default());
     }
 
     #[test]
