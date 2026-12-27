@@ -84,9 +84,10 @@ fn a_pad_answers() {
         assert!(attach(1, 6, 15, 0) >= 0);
         assert_eq!(state(0, &mut to), 0);
         let stick = (s.GameControllerGetJoystick)(OPEN.lock().unwrap()[1][0] as Ptr);
-        // Bottom button, start, left of the cross; the left stick up, the right trigger.
+        // Bottom button, start, left of the cross; the left stick up, the right trigger, the left one let go: SDL 2.0.20 takes its zero for half way.
         for k in [0, 6, 13] { press(stick, k, 1); }
         push(stick, 1, -32768);
+        push(stick, 4, -32768);
         push(stick, 5, 32767);
         update();
         assert_eq!(state(0, &mut to), 0);
