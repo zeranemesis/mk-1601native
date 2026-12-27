@@ -16,6 +16,10 @@ jobs:
         run: |
           python tests/demo.py ../demo.md
           for f in '0 sync' '0 sync fixe' '0 sync tot' '3 sync' '3 sync tot'; do echo "== filtre $f"; target/release/mk-1601native.exe --window ../demo.md 900 $f | tee f.txt; grep -q '^image=direct3d' f.txt; grep -q '^sans_carte=true carte_revenue=true' f.txt; done
+      - run: bash livraison.sh
+        shell: bash
+      - uses: actions/upload-artifact@v4
+        with: { name: mk-1601native, path: "dist/*.zip*" }
   linux:
     # An old system: what is built there runs on the newer ones.
     runs-on: ubuntu-22.04

@@ -14,7 +14,7 @@ Un seul programme Windows, sans installation : `target/release/mk-1601native.exe
 
 ## Linux
 
-Le même programme, à compiler avec `./livraison-linux.sh` (Rust suffit) : il fait `dist/mk-1601native-linux-x64.tar.gz`, à décompresser, puis lancer `./mk-1601native`.
+Le même programme : décompresser `mk-1601native-linux-x64.tar.gz`, puis lancer `./mk-1601native`. Pour le compiler soi-même, `./livraison-linux.sh` (Rust suffit) fait cette archive dans `dist`.
 Il faut un PC 64 bits et SDL2, présent sur presque toutes les distributions (Debian et Ubuntu : `sudo apt install libsdl2-2.0-0`).
 En plus, selon l'usage : libcurl pour les succès, jaquettes et mods, `bsdtar` pour les mods en 7z ou rar (`libarchive-tools`), libwebp pour certaines images.
 Là où ces pages disent `%APPDATA%\mk-1601native`, c'est `~/.local/share/mk-1601native`.

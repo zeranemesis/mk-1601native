@@ -49,6 +49,7 @@ extern "system" {
 }
 #[cfg_attr(windows, link(name = "gdi32"))]
 extern "system" {
+    #[cfg(windows)]
     fn GetPixel(dc: Ptr, x: i32, y: i32) -> u32;
     fn StretchDIBits(dc: Ptr, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, bits: Ptr, info: *const Dib, usage: u32, rop: u32) -> i32;
     fn SetStretchBltMode(dc: Ptr, m: i32) -> i32;
@@ -629,6 +630,7 @@ impl Window {
     }
 
     /// Whether a picture of that color can be seen in the middle of the window.
+    #[cfg(windows)]
     unsafe fn seen(&mut self, color: u32) -> bool {
         let dots = vec![color; ui::PW * ui::PH];
         self.how = How::default();
@@ -939,6 +941,8 @@ pub fn measure(path: &Path, n: u32, filter: Option<u8>, fake: bool, early: bool,
         (w.test, w.fake, cfg.full, cfg.resume) = (Some((n, vec![])), fake, true, false);
         if let Some(f) = filter { cfg.filter = f; }
         (w.late.off, w.late.still) = (early, still);
+        // Nothing stops the game while it is measured.
+        cfg.rest = false;
         play(&mut w, &mut cfg, &mut c, &e, From::Start);
         // The first second starts everything.
         let all: Vec<f64> = w.test.take().map_or(vec![], |t| t.1).windows(2).skip(60).map(|t| (t[1] - t[0]).as_secs_f64() * 1000.0).collect();
@@ -946,11 +950,14 @@ pub fn measure(path: &Path, n: u32, filter: Option<u8>, fake: bool, early: bool,
         let off = |by: f64| all.iter().filter(|t| (*t - mean).abs() > by).count();
         println!("image={} ecran={} par_image={} moyenne={mean:.2} pire={:.2} ecarts_1ms={} ecarts_5ms={} sur={} son={} avance_son={:.1} {}", match &w.gpu { Some(g) if g.flips => "direct3d_echange", Some(_) => "direct3d_copie", None => "gdi" }, w.hz, w.turns, all.iter().fold(0.0, |a, &b| b.max(a)), off(1.0), off(5.0), all.len(), match (&w.sound.short, &w.sound.wave) { (Some(_), _) => "court", (_, Some(_)) => "ancien", _ => "aucun" }, w.sound.ahead(), w.late);
         // The card goes away, then comes back: each time, a picture of one color must be on the screen.
-        w.effect = None; w.note.1 = 0; w.ra.toasts.clear();
-        w.lost();
-        let gone = w.seen(0x00C0_4020);
-        w.again = 0;
-        println!("sans_carte={gone} carte_revenue={} {}", w.seen(0x0020_40C0), if w.gpu.is_some() { "carte" } else { "gdi" });
+        #[cfg(windows)]
+        {
+            w.effect = None; w.note.1 = 0; w.ra.toasts.clear();
+            w.lost();
+            let gone = w.seen(0x00C0_4020);
+            w.again = 0;
+            println!("sans_carte={gone} carte_revenue={} {}", w.seen(0x0020_40C0), if w.gpu.is_some() { "carte" } else { "gdi" });
+        }
         DestroyWindow(w.hwnd);
     }
 }

@@ -69,6 +69,8 @@ pub fn part(which: u32) -> Option<&'static Sdl> {
     if (on.0 | on.1) & which == 0 {
         // The buttons of a pad by their place, whatever is written on them, as Windows gives them.
         unsafe { (s.SetHint)(c"SDL_GAMECONTROLLER_USE_BUTTON_LABELS".as_ptr(), c"0".as_ptr()); }
+        // Read behind other windows too, as Windows does: the program decides (pads.rs).
+        unsafe { (s.SetHint)(c"SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS".as_ptr(), c"1".as_ptr()); }
         if unsafe { (s.InitSubSystem)(which) } == 0 { on.0 |= which; } else { on.1 |= which; }
     }
     (on.0 & which != 0).then_some(s)

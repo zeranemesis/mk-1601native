@@ -89,8 +89,8 @@ fn a_pad_answers() {
         push(stick, 1, -32768);
         push(stick, 4, -32768);
         push(stick, 5, 32767);
-        update();
-        assert_eq!(state(0, &mut to), 0);
+        // SDL skips an update while another thread, of another test here, makes one.
+        for _ in 0..100 { update(); assert_eq!(state(0, &mut to), 0); if to.buttons != 0 { break; } std::thread::sleep(std::time::Duration::from_millis(10)); }
         assert!(to.buttons == 0x1014 && to.sticks[1] == 32767 && to.triggers == [0, 255], "{:X} {:?} {:?}", to.buttons, to.sticks, to.triggers);
         assert_eq!(state(1, &mut to), 1167);
     }
