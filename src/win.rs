@@ -219,9 +219,8 @@ const fn fit(cw: i32, ch: i32, (a, b): (i32, i32)) -> (i32, i32, i32, i32) {
 }
 /// Shape of the menus.
 const MENUS: (i32, i32) = (16, 9);
-/// Shape of a picture: the console fills the same place of the television with 256 or 320 dots, and more on
-/// both sides when the picture is made for wide screens.
-fn shape(s: &Source) -> (i32, i32) { match s.w { 432 => (2765, 7 * s.h as i32), 352 => (2816, 7 * s.h as i32), _ => (2048, 7 * s.h as i32) } }
+/// Shape of a picture: the console fills the same place of the television with 256 or 320 dots.
+fn shape(s: &Source) -> (i32, i32) { (2048, 7 * s.h as i32) }
 /// Where it goes. `exact`: all its dots of the same size, if there is room.
 fn place(cw: i32, ch: i32, s: &Source, exact: bool) -> (i32, i32, i32, i32) {
     let (x, y, w, h) = fit(cw, ch, shape(s));
@@ -659,7 +658,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         for j in 0..SHOT.1 { for i in 0..SHOT.0 { d.extend(&s.small(i, j, SHOT.0, SHOT.1).to_le_bytes()[..3]); } }
         if write_whole(&state_path(id, slot), &d).is_err() { return w.say(tr("ETAT NON SAUVE")); }
         w.effect = Some(ui::Effect::saved(slot, w.shot(&c.screen.source())));
-        w.voice = ui::chime(true, RATE);
+        w.voice = crate::menu::saved(RATE);
     };
     let load = |w: &mut Window, c: &mut Console, slot: usize| {
         match read_state(id, slot).map(|d| { let before = w.shot(&c.screen.source()); (before, c.load(&d.0)) }) {
@@ -670,7 +669,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
                 c.play([0; 4], false);
                 w.effect = Some(ui::Effect::loaded(slot, before, w.shot(&c.screen.source())));
                 c.take(&now);
-                w.voice = ui::chime(false, RATE);
+                w.voice = crate::menu::loaded(RATE);
                 w.ra.book.restart();
             }
             Ok((_, Err(why))) => w.say(why),
@@ -678,8 +677,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             Err(_) => w.say(tr("ETAT ILLISIBLE")),
         }
     };
-    let known = crate::vdp::known_wide(&c.rom);
-    let look = |cfg: &Config| Look { tint: cfg.tint, all: cfg.all, wide: cfg.wide == 2 || cfg.wide == 1 && known, chip: cfg.chip, loud: [cfg.fm, cfg.psg, cfg.dac].map(i32::from), six: cfg.six, turn: ui::CPU[cfg.cpu as usize].1 };
+    let look = |cfg: &Config| Look { tint: cfg.tint, all: cfg.all, chip: cfg.chip, loud: [cfg.fm, cfg.psg, cfg.dac].map(i32::from), six: cfg.six, turn: ui::CPU[cfg.cpu as usize].1 };
     let mut looks = look(cfg);
     let device = crate::ports::device(&c.rom);
     if let Ok(t) = std::fs::read_to_string(save_path(id, "codes")) { c.cheat(Cheats::read(&t)); }
@@ -703,6 +701,8 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
     let mut behind = (None, vec![]);
     let (mut screen, mut clock) = (vec![], Clock::default());
     let (mut tick, mut combo) = (0u32, false);
+    // The window was in front on the last picture of the game.
+    let mut was_front = false;
     // Pictures shown for each one played, and whether the player asks for them one by one.
     let (mut slow, mut single) = (1u32, false);
     // Buttons still down since a menu: not for the game until they are released.
@@ -762,7 +762,10 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         // Keys the game uses are left to it.
         let used = w.keys;
         let free = |k: u16| !used.contains(&k);
-        match w.input.key { Some(0x74) if free(0x74) => save(w, c, slot), Some(0x76) if free(0x76) => load(w, c, slot), Some(0x7B) if free(0x7B) => { let shot = w.shot(&c.screen.source()); w.say(&capture(&title, shot)); } _ => {} }
+        match w.input.key { Some(0x74) if free(0x74) => save(w, c, slot), Some(0x76) if free(0x76) => load(w, c, slot),
+            // The next place for F5 and F7.
+            Some(0x75) if free(0x75) => { slot = (slot + 1) % ui::SLOTS; w.say(&say!("EMPLACEMENT {}: {}", slot + 1, tr(if state_path(id, slot).is_file() { "OCCUPE" } else { "VIDE" }))); }
+            Some(0x7B) if free(0x7B) => { let shot = w.shot(&c.screen.source()); w.say(&capture(&title, shot)); } _ => {} }
         // F8: slower, then as usual; F9: one picture more.
         let mut one = false;
         match w.input.key {
@@ -786,7 +789,10 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         let (back, fast) = (held(0x08, w.pad.pull[0]), held(0x09, w.pad.pull[1]));
         // F1 or Escape, or Mode and Start together on a pad.
         let both = w.pad.both;
-        if w.input.f1 || w.input.back || both && !combo { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; behind.0 = None; clock.rest(); w.voice = crate::menu::opening(RATE); pause = Some(Pause::new(title.clone(), if cfg.covers { e.name.clone() } else { String::new() }, slots(id), slot, c.codes.clone(), cfg, both)); }
+        // Going to another window opens the menu, if the player wants it.
+        let left = was_front && !front && cfg.rest;
+        was_front = front;
+        if w.input.f1 || w.input.back || both && !combo || left { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; behind.0 = None; clock.rest(); w.voice = crate::menu::opening(RATE); pause = Some(Pause::new(title.clone(), if cfg.covers { e.name.clone() } else { String::new() }, slots(id), slot, c.codes.clone(), cfg, both)); }
         combo = both;
         let keys = std::array::from_fn(|k| b[k] & !stale[k]);
         if !back && !fast && (single && !one || !single && tick % slow != 0) {
@@ -809,7 +815,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
             count += 1;
             // Going back plays again what was played: nothing to win there.
             if back { continue; }
-            if c.codes.active() == 0 && w.ra.frame(c, cfg) { w.voice = ui::chime(true, RATE); keep(cfg, id); }
+            if c.codes.active() == 0 && w.ra.frame(c, cfg) { w.voice = ui::chime(RATE); keep(cfg, id); }
             if count % Rewind::EVERY == 0 { past.push(c); }
         }
         let usual = !fast && !back && !single && slow == 1;
@@ -922,7 +928,7 @@ pub fn launcher(dir: Option<&Path>) {
             if preview.as_ref().map(|p| &p.0) != chosen { preview = None; }
             if let (None, Some(e), true) = (&preview, chosen, l.still > 30) {
                 let mut c = open(e, l.cfg.place);
-                if let Ok(c) = &mut c { c.look(&Look { tint: l.cfg.tint, all: l.cfg.all, wide: false, chip: 2, loud: [10; 3], six: l.cfg.six, turn: 7 }); }
+                if let Ok(c) = &mut c { c.look(&Look { tint: l.cfg.tint, all: l.cfg.all, chip: 2, loud: [10; 3], six: l.cfg.six, turn: 7 }); }
                 // Where the player left, if there is a state.
                 resumed = c.as_mut().is_ok_and(|c| l.cfg.resume && std::fs::read(left_path(&e.id())).is_ok_and(|d| c.load(&d).is_ok()) || latest(&e.id()).is_some_and(|k| read_state(&e.id(), k).is_ok_and(|d| c.load(&d.0).is_ok())));
                 crash::playing(&e.name, None);

@@ -38,9 +38,9 @@ Le filtre suit l'idee de xBR, de Hyllian, reecrite ici.
 Les images des boites viennent du projet libretro-thumbnails. Elles appartiennent a leurs editeurs :
 aucune n'est fournie avec le programme, qui les demande a ce site quand le reglage Jaquettes (Internet) est en marche.
 
-==== Inter (lettres des menus, reduites a l'alphabet latin) - https://github.com/rsms/inter ====
+==== Rounded M+ (lettres des menus, reduites a l'alphabet latin et renommees comme sa licence le demande) - https://github.com/coz-m/MPLUS_FONTS ====
 
-Copyright 2020 The Inter Project Authors (https://github.com/rsms/inter)
+Copyright 2016 The Rounded M+ Project Authors (https://github.com/coz-m/MPLUS_FONTS), with Reserved Font Name "Rounded M+".
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 This license is copied below, and is also available with a FAQ at:

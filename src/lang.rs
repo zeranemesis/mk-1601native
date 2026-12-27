@@ -79,6 +79,9 @@ const TEXTS: &[[&str; 5]] = &[
     ["RIEN A INSTALLER ICI (AUCUN PATCH, OU NON VERIFIE)", "NOTHING TO INSTALL HERE (NO PATCH, OR NOT CHECKED)", "NADA QUE INSTALAR AQUI (SIN PARCHE, O SIN VERIFICAR)", "HIER NICHTS ZU INSTALLIEREN (KEIN PATCH / UNGEPRUEFT)", "NIENTE DA INSTALLARE QUI (NESSUNA PATCH O NON VERIF.)"],
     ["INSTALLER {}", "INSTALL {}", "INSTALAR {}", "INSTALLIEREN: {}", "INSTALLA {}"],
     ["SAUVEGARDE ILLISIBLE, NON REMPLACEE", "UNREADABLE SAVE, NOT REPLACED", "PARTIDA ILEGIBLE, NO REEMPLAZADA", "SPIELSTAND UNLESBAR, NICHT ERSETZT", "SALVATAGGIO ILLEGGIBILE, NON SOSTITUITO"],
+    ["EMPLACEMENT {}: {}", "SLOT {}: {}", "RANURA {}: {}", "PLATZ {}: {}", "SLOT {}: {}"],
+    ["OCCUPE", "USED", "OCUPADA", "BELEGT", "OCCUPATO"],
+    ["VIDE", "EMPTY", "VACIA", "LEER", "VUOTO"],
     ["ETAT NON SAUVE", "STATE NOT SAVED", "ESTADO NO GUARDADO", "STAND NICHT GESPEICHERT", "STATO NON SALVATO"],
     ["AUCUN ETAT SAUVE", "NO SAVED STATE", "NINGUN ESTADO GUARDADO", "KEIN STAND GESPEICHERT", "NESSUNO STATO SALVATO"],
     ["ETAT ILLISIBLE", "UNREADABLE STATE", "ESTADO ILEGIBLE", "STAND UNLESBAR", "STATO ILLEGGIBILE"],
@@ -148,10 +151,6 @@ const MENU: &[[&str; 5]] = &[
     ["Les damiers de points deviennent de vraies transparences.", "Checkered dots become true transparency.", "Los puntos alternados se vuelven transparencias.", "Punktmuster werden zu echter Transparenz.", "I puntini alternati diventano vere trasparenze."],
     ["Pixels entiers", "Whole pixels", "Píxeles enteros", "Ganze Pixel", "Pixel interi"],
     ["Image plus petite, mais tous les pixels ont la même taille.", "A smaller picture, but all pixels have the same size.", "Imagen más pequeña, pero todos los píxeles son iguales.", "Kleineres Bild, aber alle Pixel sind gleich groß.", "Immagine più piccola, ma con pixel tutti uguali."],
-    ["Largeur", "Width", "Ancho", "Breite", "Larghezza"],
-    ["Montre plus de décor sur les côtés, selon les jeux.", "Shows more at the sides, depending on the game.", "Muestra más decorado a los lados, según el juego.", "Zeigt je nach Spiel mehr an den Seiten.", "Mostra più scenario ai lati, secondo il gioco."],
-    ["16:9, jeux connus", "16:9, known games", "16:9, juegos conocidos", "16:9, bekannte Spiele", "16:9, giochi noti"],
-    ["16:9, tous les jeux", "16:9, all games", "16:9, todos los juegos", "16:9, alle Spiele", "16:9, tutti i giochi"],
     ["Image calée sur l'écran", "Sync to the screen", "Seguir la pantalla", "Im Takt des Bildschirms", "Segui lo schermo"],
     ["Défilements réguliers. Sans ce réglage, la carte graphique ne sert pas.", "Even scrolling. When off, the graphics card is not used.", "Desplazamiento regular. Sin él, no se usa la tarjeta gráfica.", "Gleichmäßiges Scrollen. Ausgeschaltet ohne Grafikkarte.", "Scorrimento regolare. Se spento, non usa la scheda grafica."],
     ["Couleurs de la console", "Colours of the console", "Colores de la consola", "Farben der Konsole", "Colori della console"],
@@ -181,6 +180,9 @@ const MENU: &[[&str; 5]] = &[
     ["3 images plus tôt", "3 frames earlier", "3 imágenes antes", "3 Bilder früher", "3 frame prima"],
     ["Avance rapide", "Fast forward", "Avance rápido", "Vorspulen", "Avanti veloce"],
     ["Vitesse quand on tient Tab ou la gâchette droite.", "Speed while Tab or the right trigger is held.", "Velocidad al mantener Tab o el gatillo derecho.", "Tempo, solange Tab oder der rechte Trigger gehalten wird.", "Velocità tenendo Tab o il grilletto destro."],
+    ["Pause hors fenêtre", "Pause in background", "Pausa en segundo plano", "Pause im Hintergrund", "Pausa in secondo piano"],
+    ["Le jeu s'arrête quand vous passez à une autre fenêtre.", "The game stops when you go to another window.", "El juego se detiene al pasar a otra ventana.", "Das Spiel hält an, wenn Sie das Fenster wechseln.", "Il gioco si ferma quando passi a un'altra finestra."],
+    ["Changer de place", "Next slot", "Cambiar de ranura", "Platz wechseln", "Cambia slot"],
     ["Région", "Region", "Región", "Region", "Regione"],
     ["Certains jeux changent selon le pays. 60 Hz est plus rapide que 50.", "Some games change with the country. 60 Hz is faster than 50.", "Algunos juegos cambian según el país. 60 Hz es más rápido que 50.", "Manche Spiele ändern sich je nach Land. 60 Hz ist schneller als 50.", "Alcuni giochi cambiano secondo il paese. 60 Hz è più veloce di 50."],
     ["Celle du jeu", "Same as the game", "La del juego", "Wie das Spiel", "Quella del gioco"],
@@ -309,7 +311,7 @@ mod tests {
         let code = include_str!("pause.rs").split("#[cfg(test)]").next().unwrap();
         for start in ["tr(\"", "say!(\""] { for t in code.split(start).skip(1) { known(t.split('"').next().unwrap()); } }
         // Names that are the same everywhere stay out of the table.
-        for t in filter::NAMES.into_iter().chain(ui::AHEAD).chain(ui::CHIP).chain(ui::WIDE).chain(ui::FORCE).chain(ui::PLAYERS).chain(ui::DEAD.map(|d| d.0)) { known(t); }
+        for t in filter::NAMES.into_iter().chain(ui::AHEAD).chain(ui::CHIP).chain(ui::FORCE).chain(ui::PLAYERS).chain(ui::DEAD.map(|d| d.0)) { known(t); }
         for t in ui::XBOX.into_iter().chain(ui::BUTTONS).filter(|t| t.len() > 5) { known(t); }
     }
 

@@ -1,18 +1,19 @@
 //! The menu opened over a game with F1, and the settings of the launcher.
-//! The same file in nes-recomp, snes-recomp, mk-1601native and segamark3native, with the look of dolnative (runtime/overlay.cpp):
+//! The same file in nes-recomp, snes-recomp, mk-1601native and segamark3native, with the look of Decompii, the launcher (its src/ui.rs):
 //! change it everywhere at once. What is particular to a console comes in as `Row`s.
 //! Sizes are in 640ths of the height of the picture.
 use crate::{font::{self, Face::{self, Bold, Regular}, Mask}, lang::column};
-use std::{cell::RefCell, collections::HashMap, rc::Rc, time::{Duration, Instant}};
+use std::{cell::{Cell, RefCell}, collections::HashMap, rc::Rc, time::{Duration, Instant}};
 
-const INK: u32 = 0x0C0E1A; const PANEL: u32 = 0x1A1D31; const SILVER: u32 = 0xF1F4FA; const DARK: u32 = 0x23244A; const TEXT: u32 = 0xFFFFFF; const SOFT: u32 = 0xD5D9EA; const MUTED: u32 = 0x9FA5C2;
-const LINE: u32 = 0x34395F; const AZURE: u32 = 0x27A9F0; const READY: u32 = 0x4FD1A5; const TODO: u32 = 0xF5B041; const VIOLET: u32 = 0x8B7BFF; const RED: u32 = 0xFF7A7A; const PINK: u32 = 0xFF8AC4; const TEAL: u32 = 0x5AD7E0;
+// The night of Decompii: ground and plates from top to bottom, then its colours. `ACCENT` and `SECOND` make the cursor.
+const GROUND: [u32; 2] = [0x1E182C, 0x0D0A16]; const PLATE: [u32; 2] = [0x3E3654, 0x2C263E]; const ACCENT: u32 = 0xF27694; const SECOND: u32 = 0x46D0BE; const BUTTON: [u32; 2] = [0xF489A3, ACCENT];
+const INK: u32 = 0x261A2C; const TEXT: u32 = 0xF5F0FA; const SOFT: u32 = 0xD9D1E4; const MUTED: u32 = 0xB8AEC8; const AMBER: u32 = 0xF0B44C; const IRIS: u32 = 0x8A88EE; const GREEN: u32 = 0x54CC88;
 
 /// In the order of the menu, which leaves out those it has no use for.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Page { Resume, States, Picture, Smooth, Sound, Controls, Codes, Success, General, Restart, Quit }
 impl Page {
-    fn color(self) -> u32 { [READY, 0x7FB2FF, AZURE, VIOLET, PINK, TEAL, 0xFFD36B, TODO, 0xB9C0DC, 0xFF9F6B, RED][self as usize] }
+    fn color(self) -> u32 { [GREEN, 0x60ACF6, SECOND, IRIS, ACCENT, 0x54DEDC, 0xD6D65C, AMBER, 0xB0B8CC, 0xFA8E78, 0xF87470][self as usize] }
     fn name(self) -> [&'static str; 5] {
         match self {
             Page::Resume => RESUME, Page::States => ["Sauvegardes", "Saved states", "Partidas guardadas", "Spielstände", "Salvataggi"], Page::Picture => ["Affichage", "Display", "Pantalla", "Anzeige", "Schermo"],
@@ -91,11 +92,14 @@ pub enum Act {
 #[derive(Clone, Copy, PartialEq, Debug)]
 enum Spot { Page(usize), Row(usize), Less(usize), Cell(usize, usize), Card(usize, usize), Bar(usize), Shot(usize), Way(usize) }
 
-/// The time played, and the pictures shown a second.
 /// The small sound of the menu as it opens over a game: two soft notes, `rate` samples a second. dolnative has the same.
+pub fn opening(rate: u32) -> Vec<[i16; 2]> { notes(rate, 587.33, 880.0) }
+/// A state is saved: higher, and up. It comes back: the same notes down.
+pub fn saved(rate: u32) -> Vec<[i16; 2]> { notes(rate, 880.0, 1318.51) }
+pub fn loaded(rate: u32) -> Vec<[i16; 2]> { notes(rate, 1318.51, 880.0) }
 /// A little silence comes first: what waited for the sound card may run out while the first picture of the menu is made.
 /// Some more comes last: a card that runs dry may keep the end, and play it once the game goes on.
-pub fn opening(rate: u32) -> Vec<[i16; 2]> {
+fn notes(rate: u32, first: f32, second: f32) -> Vec<[i16; 2]> {
     const LONG: f32 = 0.26;
     let lead = (rate / 50) as usize;
     vec![[0; 2]; lead].into_iter().chain((0..(LONG * rate as f32) as u32).map(|k| {
@@ -105,10 +109,11 @@ pub fn opening(rate: u32) -> Vec<[i16; 2]> {
             let turn = std::f32::consts::TAU * f * u;
             if u > 0.0 { (turn.sin() + 0.2 * (2.0 * turn).sin()) * (u / 0.004).min(1.0) * (-u / 0.05).exp() } else { 0.0 }
         };
-        [((note(587.33, 0.0) + note(880.0, 0.06)) * 0.16 * ((LONG - t) / 0.02).min(1.0) * 32767.0) as i16; 2]
+        [((note(first, 0.0) + note(second, 0.06)) * 0.16 * ((LONG - t) / 0.02).min(1.0) * 32767.0) as i16; 2]
     })).chain(vec![[0; 2]; 5 * lead]).collect()
 }
 
+/// The time played, and the pictures shown a second.
 #[derive(Default)]
 pub struct Clock { played: Duration, rate: f32, count: u32, since: Duration, last: Option<Instant> }
 impl Clock {
@@ -130,9 +135,11 @@ impl Clock {
     pub fn told(&self) -> (Duration, f32) { (self.played, self.rate) }
 }
 
-const LEFT: f32 = 278.0; const WIDE: f32 = 500.0; const FOOT: f32 = 44.0; const HIGH: f32 = 640.0; const TOP: f32 = 172.0;
+const LEFT: f32 = 278.0; const WIDE: f32 = 500.0; const FOOT: f32 = 44.0; const HIGH: f32 = 640.0; const TOP: f32 = 176.0;
+/// The two panels: how far from the edges, where they end, and how round they are.
+const EDGE: f32 = 12.0; const END: f32 = HIGH - FOOT - 8.0; const ROUND: f32 = 26.0;
 /// Of the list of a page, and of the box that explains.
-const LIST: f32 = 76.0; const BOX: f32 = HIGH - FOOT - 104.0;
+const LIST: f32 = 82.0; const BOX: f32 = END - 104.0;
 /// The lines of a page, and their width.
 const X: f32 = LEFT + 28.0; const ACROSS: f32 = WIDE - 56.0;
 const PRIZE: f32 = 58.0;
@@ -144,7 +151,9 @@ pub struct Menu {
     /// A pad was used last: its buttons are told instead of the keys.
     pad: bool, game: bool,
     /// What slides.
-    shown: f32, bar: f32, mark: f32, dim: f32, turn: f32, scroll: f32, knobs: HashMap<usize, f32>, tick: u32,
+    shown: f32, bar: f32, dim: f32, turn: f32, scroll: f32, knobs: HashMap<usize, f32>, tick: u32,
+    /// The ring around what is chosen, and where it goes: a place, and how round it is.
+    ring: [f32; 5], aim: Cell<[f32; 5]>,
     spots: RefCell<Vec<([f32; 4], Spot)>>,
     /// Pictures since something last happened.
     still: u32,
@@ -154,7 +163,7 @@ pub struct Menu {
 impl Menu {
     /// `game`: over a game, and not in the launcher.
     pub fn new(pages: &[Page], game: bool, pad: bool) -> Menu {
-        Menu { pages: pages.to_vec(), at: 0, row: 0, cell: 0, inside: false, sure: false, way: None, pad, game, shown: 0.0, bar: -1.0, mark: -1.0, dim: 0.0, turn: 0.0, scroll: 0.0, knobs: HashMap::new(), tick: 0, spots: RefCell::default(), still: 0, last: 0 }
+        Menu { pages: pages.to_vec(), at: 0, row: 0, cell: 0, inside: false, sure: false, way: None, pad, game, shown: 0.0, bar: -1.0, dim: 0.0, turn: 0.0, scroll: 0.0, knobs: HashMap::new(), tick: 0, ring: [0.0; 5], aim: Cell::default(), spots: RefCell::default(), still: 0, last: 0 }
     }
     pub fn page(&self) -> Page { self.pages[self.at] }
     /// The line of the page that is chosen.
@@ -168,7 +177,7 @@ impl Menu {
         let from = ((self.scroll - rows.iter().map(Row::tall).sum::<f32>()) / PRIZE).max(0.0) as usize;
         from..from + 10
     }
-    fn turned(&mut self, to: usize) { if to != self.at { self.turn = 0.0; } (self.at, self.row, self.cell, self.mark, self.scroll, self.sure, self.way) = (to, 0, 0, -1.0, 0.0, false, None); self.knobs.clear(); }
+    fn turned(&mut self, to: usize) { if to != self.at { self.turn = 0.0; } (self.at, self.row, self.cell, self.scroll, self.sure, self.way) = (to, 0, 0, 0.0, false, None); self.knobs.clear(); }
 
     /// Where each line starts, and the end of the last one.
     fn places(rows: &[Row], prizes: usize) -> Vec<f32> {
@@ -195,14 +204,18 @@ impl Menu {
         if self.at == at { self.slide(info); }
         act
     }
-    /// Whether it has to be drawn again: something slides, or may have come from the Internet.
-    pub fn moves(&self) -> bool { self.still < 60 || self.still % 25 == 0 || self.shot().is_some() }
+    /// Whether it has to be drawn again: at each picture while something slides, then less often, for the ring and the ribbons.
+    pub fn moves(&self) -> bool { self.still < 40 || self.still % 3 == 0 || self.shot().is_some() }
     /// Everything that moves goes a part of its way.
     fn slide(&mut self, info: &Info) {
         fn go(at: &mut f32, to: f32, speed: f32) { *at = if *at < 0.0 || (to - *at).abs() < 0.4 { to } else { *at + (to - *at) * (speed / 60.0).min(1.0) }; }
         self.shown += (1.0 - self.shown) * 16.0 / 60.0;
         self.turn += (1.0 - self.turn) * 14.0 / 60.0;
         let (_, tall) = self.list();
+        // Straight to its place the first time.
+        let aim = self.aim.get();
+        if self.ring[2] == 0.0 { self.ring = aim; }
+        for (a, to) in self.ring.iter_mut().zip(aim) { *a += (to - *a) * 0.33; }
         go(&mut self.bar, TOP + self.at as f32 * tall, 22.0);
         let bright = self.game && self.inside && self.page() == Page::Picture;
         go(&mut self.dim, if bright { 1.0 } else { 60.0 }, 12.0);
@@ -210,10 +223,9 @@ impl Menu {
         if self.page() == Page::States || l.len() < 2 { return; }
         let k = self.row.min(l.len() - 2);
         // The chosen line stays in sight, with a part of its neighbours.
-        let most = (l[l.len() - 1] - (BOX - LIST - 6.0)).max(0.0);
-        let to = if k == 0 || !self.inside { 0.0 } else { self.scroll.clamp((l[k + 1] + 30.0 - (BOX - LIST - 6.0)).max(0.0), (l[k] - 30.0).max(0.0).max((l[k + 1] + 30.0 - (BOX - LIST - 6.0)).max(0.0))).min(most) };
+        let most = (l[l.len() - 1] - (BOX - LIST - 8.0)).max(0.0);
+        let to = if k == 0 || !self.inside { 0.0 } else { self.scroll.clamp((l[k + 1] + 30.0 - (BOX - LIST - 8.0)).max(0.0), (l[k] - 30.0).max(0.0).max((l[k + 1] + 30.0 - (BOX - LIST - 8.0)).max(0.0))).min(most) };
         go(&mut self.scroll, to, 20.0);
-        if self.inside { go(&mut self.mark, l[k], 24.0); } else { self.mark = -1.0; }
         for (k, r) in info.rows.iter().enumerate() { if let Is::Switch(on) = r.is { let to = on as u8 as f32; let a = self.knobs.entry(k).or_insert(to); *a += (to - *a) * 0.3; } }
     }
     fn act(&mut self, i: &Keys, info: &Info) -> Act {
@@ -301,7 +313,7 @@ impl Menu {
     /// Top of the box about the game under the list, and the height of a line of it.
     fn list(&self) -> (f32, f32) {
         let n = self.pages.len() as f32;
-        let tall = ((HIGH - FOOT - TOP - 130.0) / n).clamp(40.0, 48.0);
+        let tall = ((END - TOP - 138.0) / n).clamp(40.0, 48.0);
         (TOP + n * tall, tall)
     }
     /// Over a finished picture, `wide` dots wide.
@@ -309,97 +321,108 @@ impl Menu {
         let c = &mut Canvas::new(dots, wide);
         self.spots.borrow_mut().clear();
         let spot = |place: [f32; 4], s: Spot| self.spots.borrow_mut().push((place, s));
-        let (page, away) = (self.page(), (1.0 - self.shown) * -60.0);
-        let right = c.w as f32 / c.u;
-        c.rect([0.0, 0.0, right, HIGH], 0.0, INK, self.dim / 100.0 * self.shown);
-        let paged = !page.acts();
-        c.rect([0.0, 0.0, LEFT + away, HIGH], 0.0, INK, 0.95);
-        if paged { c.rect([LEFT + away, 0.0, WIDE, HIGH], 0.0, PANEL, 0.95); }
-        let edge = if paged { LEFT + WIDE } else { LEFT } + away;
-        c.wash([edge, 0.0, 26.0, HIGH], [(0, 0.45), (0, 0.0), (0, 0.0), (0, 0.45)]);
-        c.wash([away, 0.0, LEFT, 150.0], [(0x4B3FC4, 0.85), (AZURE, 0.45), (INK, 0.0), (INK, 0.0)]);
+        let (page, away, time) = (self.page(), (1.0 - self.shown) * -60.0, self.tick as f32 / 60.0);
+        let (paged, tint) = (!page.acts(), page.color());
+        // The game darkens, but not under the middle of the panels, which hide it.
+        let (veil, right, beside) = (self.dim / 100.0 * self.shown, c.w as f32 / c.u, if paged { LEFT + WIDE } else { LEFT - EDGE } - ROUND + away);
+        for p in [[0.0, 0.0, right, EDGE + ROUND], [0.0, END - ROUND, right, HIGH - END + ROUND], [0.0, EDGE + ROUND, beside.min(LEFT + ROUND + away), END - EDGE - 2.0 * ROUND], [beside, EDGE + ROUND, right - beside, END - EDGE - 2.0 * ROUND]] {
+            // To whole dots, so that no line shows where they meet.
+            let (at, to) = ([p[0], p[1]].map(|v| (v * c.u).round() / c.u), [p[0] + p[2], p[1] + p[3]].map(|v| (v * c.u).round() / c.u));
+            c.rect([at[0], at[1], to[0] - at[0], to[1] - at[1]], 0.0, 0, veil);
+        }
+        let panel = |c: &mut Canvas, x: f32, w: f32, colors: [u32; 2]| {
+            let p = [x, EDGE, w, END - EDGE];
+            c.shadow(p, ROUND, 18.0);
+            c.plate(p, ROUND, colors, 0.97);
+            c.waves(p, ROUND, time, tint);
+            c.frame(p, ROUND, 1.0, TEXT, 0.15);
+        };
+        if paged { panel(c, LEFT + away, WIDE, [mix(PLATE[1], tint, 34), GROUND[0]]); }
+        panel(c, EDGE + away, LEFT - 2.0 * EDGE, [PLATE[1], GROUND[1]]);
 
         // On the left: the game, then the pages.
-        let (x, inner) = (24.0 + away, LEFT - 48.0);
-        c.text(Bold, 14.0, x, 16.0, 0xBFE6FF, if self.game { "Pause" } else { t(["Réglages", "Settings", "Ajustes", "Einstellungen", "Impostazioni"]) });
+        let (x, inner) = (30.0 + away, LEFT - 60.0);
+        c.text(Bold, 13.0, x, 25.0, ACCENT, &if self.game { "Pause" } else { t(["Réglages", "Settings", "Ajustes", "Einstellungen", "Impostazioni"]) }.to_uppercase());
         let beside = match info.cover {
             Some((w, d)) if *w > 0 && !d.is_empty() => {
                 // As large as its place allows, whatever its shape.
                 let (cw, ch) = (*w as f32, (d.len() / w) as f32);
-                let k = (104.0 / cw).min(116.0 / ch);
+                let k = (100.0 / cw).min(110.0 / ch);
                 let (cw, ch) = (cw * k, ch * k);
-                c.rect([x - 3.0, 41.0, cw + 6.0, ch + 6.0], 9.0, TEXT, 0.16);
-                c.image([x, 44.0, cw, ch], 7.0, d, *w, false, 1.0);
+                c.shadow([x, 52.0, cw, ch], 12.0, 10.0);
+                c.image([x, 52.0, cw, ch], 12.0, d, *w, false, 1.0);
+                c.frame([x, 52.0, cw, ch], 12.0, 1.0, TEXT, 0.2);
                 cw + 14.0
             }
             _ => 0.0,
         };
         let (size, line) = if beside > 0.0 { (17.0, 20.0) } else if wrap(Bold, 24.0, info.title, inner).len() < 3 { (24.0, 28.0) } else { (17.0, 20.0) };
-        let most = (118.0 / line) as usize;
+        let most = (112.0 / line) as usize;
         let l = wrap(Bold, size, info.title, inner - beside);
         for (k, words) in l.iter().take(most).enumerate() {
             let words = if k + 1 == most && l.len() > most { format!("{words}…") } else { words.clone() };
-            c.fitted(Bold, size, x + beside, 44.0 + k as f32 * line, TEXT, &words, inner - beside);
+            c.fitted(Bold, size, x + beside, 50.0 + k as f32 * line, TEXT, &words, inner - beside);
         }
         let (under, tall) = self.list();
-        c.rect([12.0 + away, self.bar, LEFT - 24.0, tall - 6.0], 9.0, if self.inside { LINE } else { SILVER }, 1.0);
-        if self.inside { c.rect([12.0 + away, self.bar + 9.0, 4.0, tall - 24.0], 2.0, AZURE, 1.0); }
+        let pill = |y: f32| [EDGE + 10.0 + away, y, LEFT - 2.0 * EDGE - 20.0, tall - 6.0];
+        c.tile(pill(self.bar), 40.0, if self.inside { PLATE.map(|p| mix(p, tint, 50)) } else { BUTTON });
         for (k, &p) in self.pages.iter().enumerate() {
             let (y, here) = (TOP + k as f32 * tall, k == self.at);
             let (on, mid) = (here && !self.inside, y + (tall - 6.0) / 2.0);
             spot([0.0, y, LEFT, tall], Spot::Page(k));
-            c.rect([22.0 + away, mid - 14.0, 28.0, 28.0], 8.0, p.color(), if here { 1.0 } else { 0.22 });
-            c.icon(p as u8, 36.0 + away, mid, 7.5, if here { INK } else { p.color() });
+            if on { let [a, b, w, h] = pill(y); self.aim.set([a, b, w, h, h / 2.0]); }
+            c.rect([28.0 + away, mid - 13.0, 26.0, 26.0], 13.0, if on { INK } else { p.color() }, if on { 0.14 } else { 0.22 });
+            c.icon(p as u8, 41.0 + away, mid, 6.8, if on { INK } else { p.color() });
             let words = match p {
                 Page::Quit if on && self.sure => ["Vraiment quitter ?", "Really quit?", "¿Salir de verdad?", "Wirklich beenden?", "Uscire davvero?"],
                 Page::Restart if on && self.sure => ["Vraiment ?", "Really?", "¿De verdad?", "Wirklich?", "Davvero?"],
                 Page::Resume if !self.game => CLOSE, p => p.name(),
             };
-            c.fitted(Bold, 18.0, 62.0 + away, mid - 12.0, if on { DARK } else if here { TEXT } else { SOFT }, t(words), LEFT - 96.0 + if p == Page::Resume { -24.0 } else { 0.0 });
-            if p == Page::Resume && !self.pad { c.ends(Bold, 14.0, LEFT - 24.0 + away, mid - 10.0, if on { DARK } else { MUTED }, "F1"); }
+            c.fitted(Bold, 17.0, 64.0 + away, mid - 9.8, if on { INK } else if here { TEXT } else { SOFT }, t(words), LEFT - 96.0 + if p == Page::Resume { -24.0 } else { 0.0 });
+            if p == Page::Resume && !self.pad { c.ends(Bold, 13.0, LEFT - 36.0 + away, mid - 8.0, if on { INK } else { MUTED }, "F1"); }
         }
         if self.sure {
             let words = if page == Page::Quit && info.kept { ["La partie reprendra ici la prochaine fois.", "The game will go on from here next time.", "La partida seguirá aquí la próxima vez.", "Beim nächsten Mal geht es hier weiter.", "La partita riprenderà da qui."] }
                 else { ["Ce qui n'est pas sauvegardé sera perdu.", "What is not saved will be lost.", "Lo que no esté guardado se perderá.", "Nicht Gespeichertes geht verloren.", "Ciò che non è salvato andrà perso."] };
             // Under the list, or over the game when the list goes down to the keys.
             let l = wrap(Regular, 15.0, t(words), inner);
-            if under + 44.0 <= HIGH - FOOT { for (k, w) in l.iter().enumerate() { c.text(Regular, 15.0, x, under + 6.0 + k as f32 * 18.0, TODO, w); } }
+            if under + 48.0 <= END { for (k, w) in l.iter().enumerate() { c.text(Regular, 15.0, x, under + 6.0 + k as f32 * 18.0, AMBER, w); } }
             else {
                 let (w, y) = (font::width(Regular, 15.0 * c.u, t(words)) / c.u, TOP + self.at as f32 * tall + (tall - 6.0) / 2.0);
-                c.rect([LEFT + 12.0 + away, y - 18.0, w + 28.0, 36.0], 9.0, INK, 0.95);
-                c.text(Regular, 15.0, LEFT + 26.0 + away, y - 10.0, TODO, t(words));
+                let p = [LEFT + 6.0 + away, y - 19.0, w + 36.0, 38.0];
+                c.shadow(p, 19.0, 10.0);
+                c.tile(p, 19.0, PLATE);
+                c.text(Regular, 15.0, LEFT + 24.0 + away, y - 9.0, AMBER, t(words));
             }
         } else if let Some((time, rate)) = info.played {
-            let (y, high) = (under + 4.0, if info.won.is_some() { 122.0 } else { 82.0 });
-            if y + high <= HIGH - FOOT {
-                c.rect([12.0 + away, y, LEFT - 24.0, high], 10.0, PANEL, 0.9);
+            let (y, high) = (under + 6.0, if info.won.is_some() { 116.0 } else { 78.0 });
+            if y + high <= END - 8.0 {
+                c.tile([EDGE + 10.0 + away, y, LEFT - 2.0 * EDGE - 20.0, high], 18.0, PLATE);
                 let min = time.as_secs() / 60;
                 let mut l = vec![(["Cette partie", "This session", "Esta partida", "Diese Partie", "Questa partita"], if min < 60 { format!("{min} min") } else { format!("{} h {} min", min / 60, min % 60) }),
                     (["Vitesse", "Speed", "Velocidad", "Tempo", "Velocità"], format!("{} {}", rate.round(), t(RATE)))];
                 if let Some((won, all)) = info.won { l.push((Page::Success.name(), format!("{won} / {all}"))); }
                 for (k, (what, value)) in l.iter().enumerate() {
-                    let y = y + 14.0 + k as f32 * 32.0;
-                    c.text(Regular, 15.0, x, y, MUTED, t(*what));
-                    c.ends(Bold, 16.0, x + inner, y - 1.0, TEXT, value);
+                    let y = y + 13.0 + k as f32 * 29.0;
+                    c.text(Regular, 15.0, x + 6.0, y, MUTED, t(*what));
+                    c.ends(Bold, 16.0, x + inner - 6.0, y - 1.0, TEXT, value);
                 }
-                if let Some((won, all)) = info.won { c.part([x, y + 101.0, inner, 6.0], won as f32 / all.max(1) as f32, TODO, LINE); }
+                if let Some((won, all)) = info.won { c.part([x + 6.0, y + 98.0, inner - 12.0, 7.0], won as f32 / all.max(1) as f32, AMBER, GROUND[0]); }
             }
         }
 
         if paged {
-            let tint = page.color();
-            c.wash([LEFT + away, 0.0, WIDE, 78.0], [(tint, 0.32), (tint, 0.06), (tint, 0.0), (tint, 0.0)]);
             let px = X + away + (1.0 - self.turn) * 22.0;
             c.alpha = self.turn;
-            c.text(Bold, 28.0, px, 18.0, TEXT, t(page.name()));
-            c.rect([px, 59.0, 48.0, 4.0], 2.0, tint, 1.0);
+            c.rect([px - 12.0, 28.0, 38.0, 38.0], 19.0, tint, 0.22);
+            c.icon(page as u8, px + 7.0, 47.0, 10.0, tint);
+            c.text(Bold, 28.0, px + 38.0, 31.0, TEXT, t(page.name()));
             if page == Page::States { self.states(c, px, info, &spot); } else { self.lines(c, px, tint, info, &spot); }
             c.alpha = 1.0;
         }
+        if self.ring[2] > 0.0 { c.alpha = self.shown; c.ring(self.ring, time); c.alpha = 1.0; }
 
         // Below: the keys.
-        c.rect([0.0, HIGH - FOOT, right, FOOT], 0.0, INK, 0.9 * self.shown);
-        let mut kx = 24.0;
         let is = if self.inside { info.rows.get(self.held(info)).map(|r| &r.is) } else { None };
         let (enter, change, choose) = (if self.pad { "A" } else { t(["Entrée", "Enter", "Intro", "Enter", "Invio"]) }, ["Changer", "Change", "Cambiar", "Ändern", "Cambia"], ["Choisir", "Choose", "Elegir", "Wählen", "Scegli"]);
         let leave = if self.game { RESUME } else { CLOSE };
@@ -415,40 +438,51 @@ impl Menu {
             _ => l.push((enter, choose)),
         }
         l.push((if self.pad { "B" } else { t(["Échap", "Esc", "Esc", "Esc", "Esc"]) }, if self.inside || self.sure { ["Retour", "Back", "Volver", "Zurück", "Indietro"] } else { leave }));
-        for (cap, says) in l {
-            let w = c.width(Bold, 13.0, cap) + 16.0;
-            c.rect([kx, HIGH - FOOT + 11.0, w, 22.0], 5.0, LINE, 1.0);
-            c.text(Bold, 13.0, kx + 8.0, HIGH - FOOT + 13.5, TEXT, cap);
-            c.text(Regular, 14.0, kx + w + 8.0, HIGH - FOOT + 12.5, SOFT, t(says));
-            kx += w + 32.0 + c.width(Regular, 14.0, t(says));
+        let sizes: Vec<_> = l.iter().map(|(cap, says)| (c.width(Bold, 13.0, cap) + 18.0, c.width(Regular, 14.0, t(*says)))).collect();
+        let bar = [EDGE, HIGH - FOOT + 4.0, sizes.iter().map(|(a, b)| a + b + 26.0).sum::<f32>() + 2.0, 32.0];
+        c.alpha = self.shown;
+        c.plate(bar, 16.0, GROUND, 0.88);
+        c.frame(bar, 16.0, 1.0, TEXT, 0.15);
+        let mut kx = EDGE + 5.0;
+        for ((cap, says), (w, long)) in l.into_iter().zip(sizes) {
+            c.tile([kx, bar[1] + 5.0, w, 22.0], 11.0, PLATE);
+            c.text(Bold, 13.0, kx + 9.0, bar[1] + 8.5, TEXT, cap);
+            c.text(Regular, 14.0, kx + w + 7.0, bar[1] + 8.0, SOFT, t(says));
+            kx += w + long + 26.0;
         }
+        c.alpha = 1.0;
     }
 
     fn states(&self, c: &mut Canvas, px: f32, info: &Info, spot: &dyn Fn([f32; 4], Spot)) {
         let keys = t(["F5 sauve et F7 charge pendant le jeu", "F5 saves and F7 loads during the game", "F5 guarda y F7 carga durante el juego", "F5 speichert und F7 lädt im Spiel", "F5 salva e F7 carica durante il gioco"]);
-        c.ends(Regular, 14.0, px + ACROSS, 32.0, MUTED, keys);
+        let from = px + 52.0 + c.width(Bold, 28.0, t(Page::States.name()));
+        let w = c.width(Regular, 14.0, keys).min(px + ACROSS + 6.0 - from);
+        c.fitted(Regular, 14.0, px + ACROSS + 6.0 - w, 40.0, MUTED, keys, w + 0.5);
         let lines = info.shots.len().div_ceil(2).max(1) as f32;
-        let (gap, w) = (12.0, (ACROSS + 20.0 - 12.0) / 2.0);
-        let h = ((HIGH - FOOT - 14.0 - LIST) - (lines - 1.0) * gap) / lines;
+        let (gap, w) = (14.0, (ACROSS + 28.0 - 14.0) / 2.0);
+        let h = ((END - 16.0 - LIST) - (lines - 1.0) * gap) / lines;
         let h = h.min(210.0);
         for (k, shot) in info.shots.iter().enumerate() {
-            let (x, y) = (px - 10.0 + (k % 2) as f32 * (w + gap), LIST + (k / 2) as f32 * (h + gap));
+            let (x, y) = (px - 14.0 + (k % 2) as f32 * (w + gap), LIST + (k / 2) as f32 * (h + gap));
             let on = self.inside && k == self.held(info);
             spot([x, y, w, h], Spot::Shot(k));
-            c.rect([x, y, w, h], 10.0, 0x272B47, 1.0);
-            let pic = [x + 3.0, y + 3.0, w - 6.0, h - 34.0];
-            match shot { Some(s) => c.image(pic, 8.0, s.dots, s.wide, true, if on || !self.inside { 1.0 } else { 0.7 }), None => { c.rect(pic, 8.0, INK, 0.6); c.middle(Regular, 15.0, x + w / 2.0, y + (h - 34.0) / 2.0 - 8.0, MUTED, t(["Vide", "Empty", "Vacío", "Leer", "Vuoto"])); } }
-            c.text(Bold, 15.0, x + 12.0, y + h - 26.0, TEXT, &format!("{} {}", t(["Place", "Slot", "Hueco", "Platz", "Posto"]), k + 1));
-            if let Some(s) = shot { c.ends(Regular, 14.0, x + w - 12.0, y + h - 25.0, MUTED, &ago(s.age)); }
-            if on { c.frame([x - 1.0, y - 1.0, w + 2.0, h + 2.0], 11.0, 3.0, SILVER, 1.0); }
+            c.tile([x, y, w, h], 16.0, PLATE);
+            let pic = [x + 5.0, y + 5.0, w - 10.0, h - 37.0];
+            match shot { Some(s) => c.image(pic, 12.0, s.dots, s.wide, true, if on || !self.inside { 1.0 } else { 0.75 }), None => { c.rect(pic, 12.0, GROUND[1], 0.45); c.middle(Regular, 15.0, x + w / 2.0, y + (h - 32.0) / 2.0 - 8.0, MUTED, t(["Vide", "Empty", "Vacío", "Leer", "Vuoto"])); } }
+            c.text(Bold, 15.0, x + 14.0, y + h - 25.0, TEXT, &format!("{} {}", t(["Place", "Slot", "Hueco", "Platz", "Posto"]), k + 1));
+            if let Some(s) = shot { c.ends(Regular, 14.0, x + w - 14.0, y + h - 24.5, MUTED, &ago(s.age)); }
+            if on { self.aim.set([x, y, w, h, 16.0]); }
             if let (true, Some(way)) = (on, self.way) {
-                let bw = (w - 30.0) / 2.0;
-                c.rect(pic, 8.0, INK, 0.45);
+                let bw = (w - 38.0) / 2.0;
+                c.rect(pic, 12.0, GROUND[1], 0.5);
                 for (j, words) in [["Charger", "Load", "Cargar", "Laden", "Carica"], ["Remplacer", "Replace", "Reemplazar", "Ersetzen", "Sostituisci"]].into_iter().enumerate() {
-                    let b = [x + 10.0 + j as f32 * (bw + 10.0), y + (h - 34.0) / 2.0 - 16.0, bw, 36.0];
+                    let b = [x + 14.0 + j as f32 * (bw + 10.0), y + (h - 32.0) / 2.0 - 17.0, bw, 34.0];
                     spot(b, Spot::Way(j));
-                    c.rect(b, 9.0, if way == j { SILVER } else { LINE }, 1.0);
-                    c.middle(Bold, 16.0, b[0] + bw / 2.0, b[1] + 7.5, if way == j { DARK } else { TEXT }, t(words));
+                    c.tile(b, 17.0, if way == j { BUTTON } else { PLATE });
+                    if way == j { self.aim.set([b[0], b[1], b[2], b[3], 17.0]); }
+                    let words = t(words);
+                    let room = c.width(Bold, 15.0, words).min(bw - 16.0);
+                    c.fitted(Bold, 15.0, b[0] + (bw - room) / 2.0, b[1] + 8.5, if way == j { INK } else { TEXT }, words, room + 0.5);
                 }
             }
         }
@@ -457,102 +491,107 @@ impl Menu {
     /// The lines of a page and what the chosen one does.
     fn lines(&self, c: &mut Canvas, px: f32, tint: u32, info: &Info, spot: &dyn Fn([f32; 4], Spot)) {
         let (rows, places) = (&info.rows, Self::places(&info.rows, info.prizes.len()));
-        let (end, room) = (places[places.len() - 1], BOX - LIST - 6.0);
+        let (end, room) = (places[places.len() - 1], BOX - LIST - 8.0);
         let here = |y: f32| LIST + y - self.scroll;
-        c.clip(LIST - 4.0, BOX - 6.0);
+        // The ring stays in the list, even around a line that slides out of it.
+        let aim = |[x, y, w, h]: [f32; 4], r: f32| { let (from, to) = (y.max(LIST), (y + h).min(BOX - 8.0)); if to > from { self.aim.set([x, from, w, to - from, r]); } };
+        c.clip(LIST - 6.0, BOX - 7.0);
         let row = self.held(info);
-        if self.inside && self.mark >= 0.0 && places.len() > 1 && !matches!(rows.get(row).map(|r| &r.is), Some(Is::Cards(..) | Is::Cells(_))) {
-            let tall = places[row + 1] - places[row];
-            c.rect([px - 14.0, here(self.mark), ACROSS + 28.0, tall - 4.0], 8.0, SILVER, 1.0);
-        }
         let mut band = 0;
         for (k, r) in rows.iter().enumerate() {
             let (y, tall) = (here(places[k]), r.tall());
             band = if matches!(r.is, Is::Cells(_) | Is::Show(_)) { band + 1 } else { 0 };
-            if y + tall < LIST || y > BOX { continue; }
+            if y + tall < LIST - 6.0 || y > BOX { continue; }
             // Only what is in sight can be pointed at.
-            let (from, to) = (y.max(LIST), (y + tall).min(BOX - 6.0));
+            let (from, to) = (y.max(LIST), (y + tall).min(BOX - 8.0));
             let seen = |x: f32, w: f32| [x, from, w, to - from];
-            let (on, right, mid) = (self.inside && k == row, px + ACROSS, y + tall / 2.0 - 2.0);
+            let (on, right) = (self.inside && k == row, px + ACROSS);
+            // The plate of the usual lines, and its middle.
+            let (whole, mid) = ([px - 14.0, y, ACROSS + 28.0, tall - 6.0], y + (tall - 6.0) / 2.0);
             if r.chosen() { spot(seen(px - 14.0, ACROSS + 28.0), Spot::Row(k)); }
-            let (ink, face) = if on { (DARK, Bold) } else { (TEXT, Regular) };
+            if matches!(r.is, Is::Switch(_) | Is::Choice(..) | Is::Level(_) | Is::Button(_) | Is::Field(_)) {
+                c.tile(whole, 14.0, if on { PLATE.map(|p| mix(p, TEXT, 18)) } else { PLATE });
+                if on { aim(whole, 14.0); }
+            }
             let name = |c: &mut Canvas, room: f32| {
-                let w = c.fitted(face, 17.0, px, y + 8.0, ink, &r.name, room);
-                if r.later { c.rect([px + w + 8.0, y + 10.0, 6.0, 6.0], 3.0, TODO, 1.0); }
+                let w = c.fitted(if on { Bold } else { Regular }, 17.0, px, mid - 9.0, TEXT, &r.name, room);
+                if r.later { c.rect([px + w + 8.0, mid - 7.0, 6.0, 6.0], 3.0, AMBER, 1.0); }
             };
             match &r.is {
-                Is::Title => { c.text(Bold, 14.0, px, y + 14.0, tint, &r.name); }
+                Is::Title => { c.text(Bold, 13.0, px, y + 16.0, tint, &r.name.to_uppercase()); }
                 Is::Switch(v) => {
                     name(c, ACROSS - 70.0);
                     let a = self.knobs.get(&k).copied().unwrap_or(*v as u8 as f32);
-                    c.rect([right - 42.0, y + 9.0, 42.0, 22.0], 11.0, mix(if on { 0xA9AEC8 } else { 0x454A70 }, READY, (a * 256.0) as u32), 1.0);
-                    c.rect([right - 39.0 + a * 20.0, y + 12.0, 16.0, 16.0], 8.0, TEXT, 1.0);
+                    let n = (a * 256.0) as u32;
+                    c.plate([right - 44.0, mid - 12.0, 44.0, 24.0], 12.0, [mix(GROUND[0], BUTTON[0], n), mix(GROUND[0], BUTTON[1], n)], 1.0);
+                    c.rect([right - 41.0 + a * 20.0, mid - 9.0, 18.0, 18.0], 9.0, mix(MUTED, 0xFFFFFF, n), 1.0);
                 }
                 Is::Choice(v, other) => {
                     let (pad, vw) = (if on { 18.0 } else { 0.0 }, c.width(Bold, 16.0, v).min(270.0));
                     name(c, ACROSS - vw - 56.0);
-                    c.fitted(Bold, 16.0, right - pad - vw, y + 9.0, if on { DARK } else if *other { tint } else { SOFT }, v, 270.0);
+                    c.fitted(Bold, 16.0, right - pad - vw, mid - 8.5, if *other { tint } else { SOFT }, v, 270.0);
                     if on {
                         let l = right - pad - vw - 10.0;
-                        c.point(l, mid, -7.0, AZURE);
-                        c.point(right - 8.0, mid, 7.0, AZURE);
+                        c.point(l, mid, -7.0, ACCENT);
+                        c.point(right - 8.0, mid, 7.0, ACCENT);
                         spot(seen(l - 24.0, 40.0), Spot::Less(k));
                     }
                 }
                 Is::Level(v) => {
                     let (w, l) = (170.0, right - 232.0);
                     name(c, ACROSS - 250.0);
-                    c.ends(Bold, 16.0, right, y + 9.0, if on { DARK } else if *v > 0 { tint } else { SOFT }, &format!("{} %", *v as u32 * 10));
-                    c.part([l, mid - 4.0, w, 8.0], *v as f32 / 10.0, tint, if on { 0xC3C8DE } else { LINE });
-                    c.rect([l + w * *v as f32 / 10.0 - 8.0, mid - 8.0, 16.0, 16.0], 8.0, ink, 1.0);
+                    c.ends(Bold, 16.0, right, mid - 8.5, if *v > 0 { tint } else { SOFT }, &format!("{} %", *v as u32 * 10));
+                    c.part([l, mid - 4.0, w, 8.0], *v as f32 / 10.0, tint, GROUND[0]);
+                    c.rect([l + w * *v as f32 / 10.0 - 8.0, mid - 8.0, 16.0, 16.0], 8.0, 0xFFFFFF, 1.0);
                     spot(seen(l - 10.0, w + 20.0), Spot::Bar(k));
                 }
                 Is::Button(v) => {
                     let w = if v.is_empty() { 0.0 } else { c.width(Bold, 16.0, v).min(240.0) };
                     name(c, ACROSS - w - 40.0);
-                    c.fitted(Bold, 16.0, right - 16.0 - w, y + 9.0, if on { DARK } else { SOFT }, v, 240.0);
-                    c.point(right - 8.0, mid, 7.0, if on { AZURE } else { MUTED });
+                    c.fitted(Bold, 16.0, right - 16.0 - w, mid - 8.5, SOFT, v, 240.0);
+                    c.point(right - 8.0, mid, 7.0, if on { ACCENT } else { MUTED });
                 }
                 Is::Field(v) => {
                     name(c, 150.0);
-                    let (x, w) = (px + 160.0, ACROSS - 150.0);
-                    c.rect([x, y + 4.0, w, 32.0], 7.0, if on { TEXT } else { INK }, if on { 1.0 } else { 0.7 });
+                    let (x, w) = (px + 160.0, ACROSS - 152.0);
+                    c.rect([x, y + 5.0, w, tall - 16.0], 10.0, GROUND[1], if on { 0.75 } else { 0.45 });
                     // The end of a long text is what matters.
                     let mut from = 0;
                     while c.width(Regular, 16.0, &v[from..]) > w - 24.0 { from += v[from..].chars().next().map_or(1, char::len_utf8); }
-                    let used = c.text(Regular, 16.0, x + 10.0, y + 9.0, if on { DARK } else { TEXT }, &v[from..]);
-                    if on && self.tick / 25 % 2 == 0 { c.rect([x + 11.0 + used, y + 10.0, 2.0, 20.0], 1.0, AZURE, 1.0); }
+                    let used = c.text(Regular, 16.0, x + 12.0, mid - 8.5, TEXT, &v[from..]);
+                    if on && self.tick / 25 % 2 == 0 { c.rect([x + 13.0 + used, mid - 9.0, 2.0, 18.0], 1.0, ACCENT, 1.0); }
                 }
                 Is::Heads(l) | Is::Cells(l) | Is::Show(l) => {
                     let (head, still) = (matches!(r.is, Is::Heads(_)), matches!(r.is, Is::Show(_)));
                     // One line in two on a lighter band.
-                    if !head && band % 2 == 1 && !(on && still) { c.rect([px - 14.0, y, ACROSS + 28.0, tall], 6.0, TEXT, 0.04); }
-                    if head { c.text(Bold, 14.0, px, y + 2.0, MUTED, &r.name); } else { c.fitted(Bold, 16.0, px, y + 6.0, if on && still { DARK } else { TEXT }, &r.name, if l.len() > 2 { 142.0 } else { 200.0 }); }
+                    if !head && band % 2 == 1 { c.rect([px - 14.0, y, ACROSS + 28.0, tall], 12.0, TEXT, 0.05); }
+                    if on && still { aim([px - 10.0, y + 2.0, ACROSS + 20.0, tall - 4.0], 12.0); }
+                    if head { c.text(Bold, 14.0, px, y + 3.0, MUTED, &r.name); } else { c.fitted(Bold, 16.0, px, y + 7.5, TEXT, &r.name, if l.len() > 2 { 142.0 } else { 200.0 }); }
                     let first = if l.len() > 2 { 150.0 } else { 206.0 };
                     let w = (ACROSS + 6.0 - first) / l.len().max(1) as f32;
                     for (j, v) in l.iter().enumerate() {
                         let x = px + first + j as f32 * w;
                         // The last column is the pad: what the player holds is brighter.
                         let mine = l.len() < 2 || l.len() == 2 && !still || (j + 1 == l.len()) == self.pad;
-                        if head { c.fitted(Bold, 14.0, x, y + 2.0, if mine { tint } else { MUTED }, v, w - 10.0); continue; }
+                        if head { c.fitted(Bold, 14.0, x, y + 3.0, if mine { tint } else { MUTED }, v, w - 10.0); continue; }
                         let lit = on && !still && j == self.cell;
-                        if lit { c.rect([x - 8.0, y + 2.0, w - 2.0, tall - 4.0], 7.0, SILVER, 1.0); }
+                        if lit { let b = [x - 9.0, y + 4.0, w - 4.0, tall - 8.0]; c.tile(b, 13.0, BUTTON); aim(b, 13.0); }
                         if !still { spot(seen(x - 8.0, w), Spot::Cell(k, j)); }
-                        c.fitted(if mine || lit { Bold } else { Regular }, 16.0, x, y + 6.0, if lit || on && still { DARK } else if mine { TEXT } else { MUTED }, v, w - 14.0);
+                        c.fitted(if mine || lit { Bold } else { Regular }, 16.0, x, y + 7.5, if lit { INK } else if mine { TEXT } else { MUTED }, v, w - 18.0);
                     }
                 }
                 Is::Cards(l, at) => {
-                    let (gap, ch) = (10.0, 86.0);
-                    let cw = (ACROSS + 20.0 - 2.0 * gap) / 3.0;
+                    let (gap, ch) = (10.0, 84.0);
+                    let cw = (ACROSS + 28.0 - 2.0 * gap) / 3.0;
                     for (j, [name, a, b]) in l.iter().enumerate() {
-                        let (x, used) = (px - 10.0 + j as f32 * (cw + gap), *at == Some(j));
+                        let (x, used) = (px - 14.0 + j as f32 * (cw + gap), *at == Some(j));
                         spot([x, from, cw, (ch - (from - y)).max(0.0)], Spot::Card(k, j));
-                        if used { c.slope([x, y, cw, ch], 10.0, 0x2FB4F8, 0x6A55E8); } else { c.rect([x, y, cw, ch], 10.0, 0x272B47, 1.0); }
-                        if on { c.frame([x - 1.0, y - 1.0, cw + 2.0, ch + 2.0], 11.0, if used { 3.0 } else { 1.5 }, SILVER, if used { 1.0 } else { 0.25 }); }
-                        c.icon(20 + j as u8, x + cw - 22.0, y + 22.0, 9.0, if used { TEXT } else { SOFT });
-                        c.fitted(Bold, 17.0, x + 12.0, y + 12.0, TEXT, name, cw - 50.0);
-                        c.fitted(Regular, 14.0, x + 12.0, y + 38.0, if used { TEXT } else { SOFT }, a, cw - 20.0);
-                        c.fitted(Regular, 13.0, x + 12.0, y + 58.0, if used { 0xE3E8FF } else { MUTED }, b, cw - 20.0);
+                        c.tile([x, y, cw, ch], 18.0, if used { BUTTON } else { PLATE });
+                        if on && at.unwrap_or(0) == j { aim([x, y, cw, ch], 18.0); }
+                        c.icon(20 + j as u8, x + cw - 23.0, y + 23.0, 8.0, if used { INK } else { tint });
+                        c.fitted(Bold, 17.0, x + 14.0, y + 13.0, if used { INK } else { TEXT }, name, cw - 54.0);
+                        c.fitted(Regular, 14.0, x + 14.0, y + 38.0, if used { INK } else { SOFT }, a, cw - 26.0);
+                        c.fitted(Regular, 13.0, x + 14.0, y + 57.0, if used { INK } else { MUTED }, b, cw - 26.0);
                     }
                 }
             }
@@ -560,48 +599,52 @@ impl Menu {
         for (j, p) in info.prizes.iter().enumerate() {
             let k = rows.len() + j;
             let y = here(places[k]);
-            if y + PRIZE < LIST || y > BOX { continue; }
+            if y + PRIZE < LIST - 6.0 || y > BOX { continue; }
             let on = self.inside && k == row;
-            spot([px - 14.0, y.max(LIST), ACROSS + 28.0, (y + PRIZE).min(BOX - 6.0) - y.max(LIST)], Spot::Row(k));
-            let badge = [px - 4.0, y + 5.0, 44.0, 44.0];
-            c.rect([px - 6.0, y + 3.0, 48.0, 48.0], 9.0, if p.got { TODO } else { LINE }, 1.0);
-            match p.badge { Some((w, d)) if *w > 0 => c.image(badge, 7.0, d, *w, true, if p.got { 1.0 } else { -0.6 }), _ => { c.rect(badge, 7.0, INK, 0.8); c.icon(Page::Success as u8, px + 18.0, y + 27.0, 11.0, if p.got { TODO } else { MUTED }); } }
+            spot([px - 14.0, y.max(LIST), ACROSS + 28.0, (y + PRIZE).min(BOX - 8.0) - y.max(LIST)], Spot::Row(k));
+            let whole = [px - 14.0, y, ACROSS + 28.0, PRIZE - 6.0];
+            c.tile(whole, 16.0, if p.got { [mix(PLATE[0], AMBER, 56), mix(PLATE[1], AMBER, 16)] } else { PLATE });
+            if on { aim(whole, 16.0); }
+            let badge = [px - 6.0, y + 6.0, 40.0, 40.0];
+            match p.badge { Some((w, d)) if *w > 0 => c.image(badge, 10.0, d, *w, true, if p.got { 1.0 } else { -0.6 }), _ => { c.rect(badge, 10.0, GROUND[1], 0.5); c.icon(Page::Success as u8, px + 14.0, y + 26.0, 10.0, if p.got { AMBER } else { MUTED }); } }
+            if p.got { c.frame(badge, 10.0, 2.0, AMBER, 1.0); }
             let points = p.points.to_string();
-            c.fitted(Bold, 16.0, px + 54.0, y + 7.0, if on { DARK } else if p.got { TEXT } else { SOFT }, p.title, ACROSS - 104.0);
-            c.fitted(Regular, 14.0, px + 54.0, y + 28.0, if on { 0x4A4F78 } else { MUTED }, p.text, ACROSS - 104.0);
-            c.ends(Bold, 16.0, px + ACROSS, y + 17.0, if on { DARK } else if p.got { TODO } else { MUTED }, &points);
+            c.fitted(Bold, 16.0, px + 46.0, y + 7.5, if p.got || on { TEXT } else { SOFT }, p.title, ACROSS - 96.0);
+            c.fitted(Regular, 14.0, px + 46.0, y + 28.0, MUTED, p.text, ACROSS - 96.0);
+            c.ends(Bold, 16.0, px + ACROSS, y + 17.0, if p.got { AMBER } else { MUTED }, &points);
         }
         c.whole();
         // How far down the list is.
-        if end > room + 1.0 {
-            let (h, x) = (room - 8.0, px + ACROSS + 19.0);
-            c.rect([x, LIST + 4.0, 3.0, h], 1.5, LINE, 1.0);
-            c.rect([x, LIST + 4.0 + h * self.scroll / end, 3.0, h * room / end], 1.5, tint, 1.0);
+        if end > room + 7.0 {
+            let (h, x) = (room - 8.0, px + ACROSS + 18.5);
+            c.rect([x, LIST + 4.0, 4.0, h], 2.0, GROUND[1], 0.6);
+            c.rect([x, LIST + 4.0 + h * self.scroll / end, 4.0, h * room / end], 2.0, tint, 1.0);
         }
         // What the pictures a second were before the menu came.
         if let (Page::Smooth, Some((_, rate)), true) = (self.page(), info.played, end + 96.0 < room) {
             let (y, rate) = (LIST + end + 12.0, rate.round());
             let w = c.text(Bold, 46.0, px, y, TEXT, &rate.to_string());
-            c.text(Regular, 15.0, px + w + 10.0, y + 26.0, MUTED, t(["images par seconde avant la pause", "pictures a second before the pause", "imágenes por segundo antes de la pausa", "Bilder pro Sekunde vor der Pause", "immagini al secondo prima della pausa"]));
-            c.part([px, y + 66.0, ACROSS, 8.0], rate / 60.0, VIOLET, LINE);
+            c.text(Regular, 15.0, px + w + 10.0, y + 25.0, MUTED, t(["images par seconde avant la pause", "pictures a second before the pause", "imágenes por segundo antes de la pausa", "Bilder pro Sekunde vor der Pause", "immagini al secondo prima della pausa"]));
+            c.part([px, y + 66.0, ACROSS, 8.0], rate / 60.0, tint, GROUND[1]);
         }
-        c.rect([px - 14.0, BOX, ACROSS + 28.0, 92.0], 10.0, INK, 0.55);
-        c.rect([px - 14.0, BOX + 10.0, 3.0, 72.0], 2.0, tint, 1.0);
+        let whole = [px - 14.0, BOX, ACROSS + 28.0, 90.0];
+        c.rect(whole, 18.0, GROUND[1], 0.5);
+        c.frame(whole, 18.0, 1.0, TEXT, 0.1);
         let k = if self.inside { self.held(info) } else { (0..rows.len()).find(|&k| rows[k].chosen()).unwrap_or(0) };
         if let Some(r) = rows.get(k) {
             let l = wrap(Regular, 15.0, &r.about, ACROSS);
-            for (j, w) in l.iter().take(4).enumerate() { c.text(Regular, 15.0, px, BOX + 9.0 + j as f32 * 19.0, SOFT, w); }
+            for (j, w) in l.iter().take(4).enumerate() { c.text(Regular, 15.0, px, BOX + 9.0 + j as f32 * 18.5, SOFT, w); }
             if r.later && l.len() < 4 {
-                let y = BOX + 66.0;
-                c.rect([px + 1.0, y + 6.0, 6.0, 6.0], 3.0, TODO, 1.0);
+                let y = BOX + 65.0;
+                c.rect([px + 1.0, y + 6.0, 6.0, 6.0], 3.0, AMBER, 1.0);
                 c.text(Regular, 14.0, px + 15.0, y, MUTED, t(["Au prochain lancement du jeu", "From the next start of the game", "En el próximo inicio del juego", "Ab dem nächsten Start des Spiels", "Dal prossimo avvio del gioco"]));
             }
         } else if let Some(p) = info.prizes.get(k - rows.len()) {
-            for (j, w) in wrap(Regular, 15.0, p.text, ACROSS).iter().take(3).enumerate() { c.text(Regular, 15.0, px, BOX + 9.0 + j as f32 * 19.0, SOFT, w); }
+            for (j, w) in wrap(Regular, 15.0, p.text, ACROSS).iter().take(3).enumerate() { c.text(Regular, 15.0, px, BOX + 9.0 + j as f32 * 18.5, SOFT, w); }
             let far = p.far.filter(|f| f.1 > 0 && !p.got);
             let said = match far { _ if p.got => t(["Gagné", "Won", "Conseguido", "Gewonnen", "Ottenuto"]).into(), Some((n, of)) => format!("{} / {of}", n.min(of)), None if !p.known => t(["Non pris en charge", "Not supported", "No compatible", "Nicht unterstützt", "Non supportato"]).into(), None => t(["À gagner", "To win", "Por conseguir", "Noch offen", "Da ottenere"]).to_string() };
-            let w = c.text(Bold, 14.0, px, BOX + 68.0, if p.got { TODO } else { MUTED }, &said);
-            if let Some((n, of)) = far { c.part([px + w + 14.0, BOX + 74.0, ACROSS - w - 14.0, 6.0], n as f32 / of as f32, READY, LINE); }
+            let w = c.text(Bold, 14.0, px, BOX + 66.0, if p.got { AMBER } else { MUTED }, &said);
+            if let Some((n, of)) = far { c.part([px + w + 14.0, BOX + 72.0, ACROSS - w - 14.0, 7.0], n as f32 / of as f32, GREEN, GROUND[0]); }
         }
     }
 }
@@ -702,54 +745,96 @@ impl Canvas<'_> {
     }
     fn sized(&self, p: [f32; 4]) -> [f32; 4] { p.map(|v| v * self.u) }
     /// A rectangle with rounded corners.
-    fn rect(&mut self, place: [f32; 4], r: f32, c: u32, a: f32) {
+    fn rect(&mut self, place: [f32; 4], r: f32, c: u32, a: f32) { self.plate(place, r, [c, c], a); }
+    /// The same, from a colour at the top to another at the bottom.
+    fn plate(&mut self, place: [f32; 4], r: f32, [top, bottom]: [u32; 2], a: f32) {
         let p = self.sized(place);
         let r = (r * self.u).min(p[2] / 2.0).min(p[3] / 2.0);
-        // The middle is all alike.
-        let edge = r.ceil() + 1.0;
-        let (l, t, e, b) = ((p[0] + edge).ceil(), (p[1] + edge).ceil(), (p[0] + p[2] - edge).floor(), (p[1] + p[3] - edge).floor());
-        let cover = move |x: f32, y: f32| (c, inside(p, r, x, y) * a);
-        if e <= l || b <= t { return self.paint(p, cover); }
-        let n = (a * self.alpha * 256.0) as u32;
-        for j in (t as i32).max(self.top)..(b as i32).min(self.end) {
-            let (from, to) = ((l as i32).clamp(0, self.w), (e as i32).clamp(0, self.w));
-            if from < to { blend(&mut self.dots[(j * self.w + from) as usize..(j * self.w + to) as usize], c, n); }
+        let (l, e) = ((p[0].floor() as i32).clamp(0, self.w), ((p[0] + p[2]).ceil() as i32).clamp(0, self.w));
+        // Between the corners a line is all alike.
+        let (from, to) = (((p[0] + r + 1.0).ceil() as i32).clamp(l, e), ((p[0] + p[2] - r - 1.0).floor() as i32).clamp(l, e));
+        let to = to.max(from);
+        let a = a * self.alpha * 256.0;
+        for j in (p[1].floor() as i32).max(self.top)..((p[1] + p[3]).ceil() as i32).min(self.end) {
+            let y = j as f32 + 0.5;
+            let c = if top == bottom { top } else { mix(top, bottom, ((y - p[1]) / p[3] * 256.0).clamp(0.0, 256.0) as u32) };
+            let row = &mut self.dots[(j * self.w) as usize..][..self.w as usize];
+            for x in (l..from).chain(to..e) { let n = (inside(p, r, x as f32 + 0.5, y) * a) as u32; if n > 0 { let d = &mut row[x as usize]; *d = mix(*d, c, n); } }
+            blend(&mut row[from as usize..to as usize], c, (inside(p, r, p[0] + p[2] / 2.0, y) * a) as u32);
         }
-        let (x0, y0, w, h) = (p[0].floor(), p[1].floor(), p[2] + 2.0, p[3] + 2.0);
-        self.paint([x0, y0, w, t - y0], cover);
-        self.paint([x0, b, w, y0 + h - b], cover);
-        self.paint([x0, t, l - x0, b - t], cover);
-        self.paint([e, t, x0 + w - e, b - t], cover);
+    }
+    /// Around the edge of a place, in dots, from `out` outside it to `deep` inside: `paint` gets how far it is, and the point.
+    /// `even`: the colour depends only on how far it is, so that a line is all alike between the corners.
+    fn edge(&mut self, p: [f32; 4], r: f32, out: f32, deep: f32, even: bool, paint: impl Fn(f32, f32, f32) -> (u32, f32)) {
+        let r = r.min(p[2] / 2.0).min(p[3] / 2.0).max(deep);
+        let at = |v: f32| (v.floor() as i32).clamp(0, self.w);
+        let (from, l, e, to) = (at(p[0] - out), at(p[0] + r + 1.0), at(p[0] + p[2] - r), at(p[0] + p[2] + out + 1.0));
+        let (l, e) = (l.min(e), e);
+        // Beside the straight part, only what is near the edge.
+        let (near, last) = (at(p[0] + deep + 1.0).min(l), at(p[0] + p[2] - deep).max(e));
+        for j in ((p[1] - out).floor() as i32).max(self.top)..((p[1] + p[3] + out).ceil() as i32).min(self.end) {
+            let y = j as f32 + 0.5;
+            let dy = (y - p[1] - p[3] / 2.0).abs() - p[3] / 2.0;
+            let row = &mut self.dots[(j * self.w) as usize..][..self.w as usize];
+            let mut dot = |x: i32| { let v = x as f32 + 0.5; let (c, a) = paint(far(p, r, v, y), v, y); let n = (a * self.alpha * 256.0) as u32; if n > 0 { let d = &mut row[x as usize]; *d = mix(*d, c, n); } };
+            if dy <= -r - 1.0 { (from..near).chain(last..to).for_each(dot); continue; }
+            (from..l).chain(e..to).for_each(&mut dot);
+            if dy < -deep { continue; }
+            if !even { (l..e).for_each(dot); continue; }
+            let (c, a) = paint(dy, 0.0, 0.0);
+            blend(&mut row[l as usize..e as usize], c, (a * self.alpha * 256.0) as u32);
+        }
     }
     fn frame(&mut self, place: [f32; 4], r: f32, w: f32, c: u32, a: f32) {
-        let (p, r, w) = (self.sized(place), r * self.u, w * self.u);
-        let q = [p[0] + w, p[1] + w, p[2] - 2.0 * w, p[3] - 2.0 * w];
-        self.paint(p, |x, y| (c, (inside(p, r, x, y) - inside(q, (r - w).max(0.0), x, y)).max(0.0) * a));
+        let (p, w) = (self.sized(place), w * self.u);
+        self.edge(p, r * self.u, 1.0, w + 1.0, true, |d, _, _| (c, ((0.5 - d).clamp(0.0, 1.0) - (0.5 - d - w).clamp(0.0, 1.0)) * a));
     }
-    /// A colour at each corner, from the top left and round to the bottom left.
-    fn wash(&mut self, place: [f32; 4], c: [(u32, f32); 4]) {
-        let p = self.sized(place);
-        let across = |a: (u32, f32), b: (u32, f32), t: f32| (mix(a.0, b.0, (t * 256.0) as u32), a.1 + (b.1 - a.1) * t);
-        let (l, r) = ((p[0].round() as i32).clamp(0, self.w), ((p[0] + p[2]).round() as i32).clamp(0, self.w));
-        for y in (p[1].round() as i32).max(self.top)..((p[1] + p[3]).round() as i32).min(self.end) {
-            let down = ((y as f32 + 0.5 - p[1]) / p[3]).clamp(0.0, 1.0);
-            let (a, b) = (across(c[0], c[3], down), across(c[1], c[2], down));
-            // In 65536ths: a line has many dots.
-            let part = |v: f32| (v * 65536.0) as i32;
-            let (mut t, more) = (part((l as f32 + 0.5 - p[0]) / p[2]), part(1.0 / p[2]));
-            let (from, far) = (part(a.1 * self.alpha), part((b.1 - a.1) * self.alpha) >> 8);
-            for d in &mut self.dots[(y * self.w + l) as usize..(y * self.w + r) as usize] {
-                let k = (t >> 8).clamp(0, 256);
-                *d = mix(*d, mix(a.0, b.0, k as u32), ((from + far * k) >> 8).max(0) as u32);
-                t += more;
+    /// A plate with a light edge, like the buttons and the tiles of Decompii.
+    fn tile(&mut self, place: [f32; 4], r: f32, colors: [u32; 2]) { self.plate(place, r, colors, 1.0); self.frame(place, r, 0.8, TEXT, 0.13); }
+    /// What a panel leaves in the dark around it.
+    fn shadow(&mut self, place: [f32; 4], r: f32, blur: f32) {
+        let (p, r, b) = (self.sized([place[0], place[1] + blur / 5.0, place[2], place[3]]), r * self.u, blur * self.u);
+        self.edge(p, r, b, blur / 5.0 * self.u + 1.0, true, |d, _, _| { let k = 1.0 - (d / b).clamp(0.0, 1.0); (0, 0.5 * k * k) });
+    }
+    /// The cursor of Decompii: a ring of two colours that turn, and its glow. It stays off what it surrounds.
+    fn ring(&mut self, [x, y, w, h, r]: [f32; 5], time: f32) {
+        let grow = 2.5;
+        let (p, r) = (self.sized([x - grow, y - grow, w + 2.0 * grow, h + 2.0 * grow]), (r.min(w / 2.0).min(h / 2.0) + grow) * self.u);
+        let (thick, glow) = (3.0 * self.u, 9.0 * self.u);
+        let (mx, my) = (p[0] + p[2] / 2.0, p[1] + p[3] / 2.0);
+        self.edge(p, r, glow, 1.0, false, |d, x, y| {
+            if d < -0.5 || d > glow { return (0, 0.0); }
+            let line = (d + 0.5).min(thick + 0.5 - d).clamp(0.0, 1.0);
+            let k = 1.0 - d / glow;
+            let halo = 0.42 * k * k * (d + 0.5).clamp(0.0, 1.0);
+            if line == 0.0 { return (ACCENT, halo); }
+            let two = (0.5 + 0.5 * ((y - my).atan2(x - mx) + time * 1.4).sin()) * 256.0;
+            (mix(ACCENT, mix(ACCENT, SECOND, two as u32), (line * 256.0) as u32), line.max(halo))
+        });
+    }
+    /// The ribbons that sway at the bottom of Decompii, within a panel.
+    fn waves(&mut self, place: [f32; 4], r: f32, time: f32, tint: u32) {
+        use std::f32::consts::TAU;
+        let (p, r) = (self.sized(place), r * self.u);
+        // For each column: where each ribbon starts, and where the round corner of the panel ends them.
+        let first = (p[0].ceil() as i32).clamp(0, self.w);
+        let columns: Vec<([f32; 3], i32)> = (first..((p[0] + p[2]).floor() as i32).clamp(first, self.w)).map(|i| {
+            let at = i as f32 + 0.5 - p[0];
+            let (x, c) = (at / p[2], (r - at.min(p[2] - at)).max(0.0));
+            ([(0.30, 0.16, 0.8), (0.20, -0.22, 1.1), (0.11, 0.30, 1.4)].map(|(high, speed, turns): (f32, f32, f32)| p[1] + p[3] * (1.0 - high - ((x * TAU * turns + time * speed * TAU).sin() * 0.035 + (x * 9.0 - time * speed).cos() * 0.012))),
+                (p[1] + p[3] - r + (r * r - c * c).sqrt()) as i32)
+        }).collect();
+        // Each hides a little of what is under it.
+        let much = |n: f32| (n * self.alpha * 256.0) as u32;
+        let steps = [0.0, 0.05, 0.112, 0.183].map(much);
+        for y in ((p[1] + p[3] * 0.64) as i32).max(self.top)..((p[1] + p[3]).ceil() as i32).min(self.end) {
+            let row = &mut self.dots[(y * self.w + first) as usize..];
+            for (d, (tops, end)) in row.iter_mut().zip(&columns) {
+                if y >= *end { continue; }
+                let n = tops.iter().filter(|&&t| y as f32 + 0.5 > t).count();
+                if n > 0 { *d = mix(*d, tint, steps[n]); }
             }
         }
-    }
-    /// From a colour to another, across.
-    fn slope(&mut self, place: [f32; 4], r: f32, a: u32, b: u32) {
-        let (p, r) = (self.sized(place), r * self.u);
-        let (dx, dy) = (p[2] * 0.6, p[3]);
-        self.paint(p, |x, y| (mix(a, b, ((((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy)).clamp(0.0, 1.0) * 256.0) as u32), inside(p, r, x, y)));
     }
     /// A bar, a part of it done.
     fn part(&mut self, [x, y, w, h]: [f32; 4], done: f32, c: u32, under: u32) {
@@ -839,12 +924,13 @@ impl Canvas<'_> {
         }
     }
 }
-/// How much of the dot around a point is in a rectangle with rounded corners.
-fn inside(p: [f32; 4], r: f32, x: f32, y: f32) -> f32 {
+/// How far a point is from a rectangle with rounded corners; below zero inside.
+fn far(p: [f32; 4], r: f32, x: f32, y: f32) -> f32 {
     let (dx, dy) = ((x - p[0] - p[2] / 2.0).abs() - p[2] / 2.0 + r, (y - p[1] - p[3] / 2.0).abs() - p[3] / 2.0 + r);
-    let far = if dx > 0.0 && dy > 0.0 { dx.hypot(dy) } else { dx.max(dy) } - r;
-    (0.5 - far).clamp(0.0, 1.0)
+    (if dx > 0.0 && dy > 0.0 { dx.hypot(dy) } else { dx.max(dy) }) - r
 }
+/// How much of the dot around a point is in it.
+fn inside(p: [f32; 4], r: f32, x: f32, y: f32) -> f32 { (0.5 - far(p, r, x, y)).clamp(0.0, 1.0) }
 
 #[cfg(test)]
 mod tests {
@@ -872,7 +958,7 @@ mod tests {
         fn new() -> Player { Player { m: Menu::new(&ALL, true, false), shot: vec![0x3366AA; 64 * 48], dots: vec![0x204060; 1280 * 720] } }
         fn act(&mut self, f: impl Fn(&mut Keys)) -> Act { let mut i = Keys { key: true, ..Keys::default() }; f(&mut i); let info = info(self.m.page(), &self.shot); let a = self.m.update(&i, &info); self.look(); a }
         fn look(&mut self) { let info = info(self.m.page(), &self.shot); self.m.draw(&mut self.dots, 1280, &info); }
-        fn settle(&mut self) { let info = info(self.m.page(), &self.shot); for _ in 0..60 { self.m.update(&Keys::default(), &info); } self.m.draw(&mut self.dots, 1280, &info); }
+        fn settle(&mut self) { let info = info(self.m.page(), &self.shot); for k in 0..60 { self.m.update(&Keys::default(), &info); if k == 30 { self.m.draw(&mut self.dots, 1280, &info); } } self.m.draw(&mut self.dots, 1280, &info); }
         fn to(&mut self, page: Page) { while self.m.page() != page { self.act(|i| i.down = true); } self.act(|i| i.ok = true); }
         fn at(&self, s: Spot) -> (f32, f32) { let l = self.m.spots.borrow(); let p = l.iter().find(|p| p.1 == s).unwrap().0; (p[0] + p[2] / 2.0, p[1] + p[3] / 2.0) }
     }
@@ -1011,6 +1097,20 @@ mod tests {
     }
 
     #[test]
+    fn the_game_darkens_evenly() {
+        let mut p = Player::new();
+        for page in [Page::Resume, Page::Sound] {
+            if page != Page::Resume { p.to(page); }
+            p.settle();
+            let mut dots = vec![0x204060; 1280 * 720];
+            p.m.draw(&mut dots, 1280, &info(page, &p.shot));
+            // Far enough from the panels, their shadow and the keys below.
+            let from = if page == Page::Resume { 350 } else { 920 };
+            assert!(dots.chunks(1280).take(640).all(|r| r[from..].iter().all(|&c| c == dots[1279])), "{page:?}");
+        }
+    }
+
+    #[test]
     fn time_is_counted_without_the_menu() {
         let mut c = Clock::default();
         for _ in 0..600 { c.add(Duration::from_micros(16667)); }
@@ -1022,15 +1122,16 @@ mod tests {
     }
 
     #[test]
-    fn it_opens_with_a_small_sound() {
-        for rate in [32000, 44100, 48000] {
-            let l = opening(rate);
+    fn small_sounds_open_save_and_load() {
+        for (rate, sound) in [32000, 44100, 48000].into_iter().flat_map(|r| [opening, saved, loaded].map(|s| (r, s))) {
+            let l = sound(rate);
             let most = l.iter().map(|s| s[0].unsigned_abs()).max().unwrap();
             assert!((370..390).contains(&(l.len() as u32 * 1000 / rate)));
             // Heard, but under the game; it starts and ends without a click.
             assert!((3000..9000).contains(&most), "{most}");
             assert!(l[0] == [0; 2] && l[l.len() - 1][0].abs() < 50);
         }
+        assert!(opening(48000) != saved(48000) && saved(48000) != loaded(48000));
     }
 
     /// `MENU_IMAGES=folder`: every page, to be looked at.

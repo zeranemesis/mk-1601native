@@ -1,4 +1,4 @@
-//! Smooth letters: the Segoe UI of Windows, read where it is, or the Inter kept in the program when it is not there.
+//! Smooth letters, those of Decompii: Rounded M+, cut down to the Latin alphabet and renamed as its licence asks.
 //! The same file in nes-recomp, snes-recomp, mk-1601native and segamark3native.
 use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
@@ -22,6 +22,9 @@ impl Font {
         (f.glyf, f.loca, f.hmtx) = (table(&f, b"glyf")?, table(&f, b"loca")?, table(&f, b"hmtx")?);
         (f.long, f.wide) = (f.u16(head + 50)? != 0, f.u16(hhea + 34)?);
         (f.rise, f.tall) = (f.i16(hhea + 4)?, f.i16(hhea + 4)? - f.i16(hhea + 6)?);
+        // The room it leaves over and under the letters is wider than usual.
+        let spare = (f.tall - 1.21 * f.u16(head + 18)? as f32) / 2.0;
+        (f.rise, f.tall) = (f.rise - spare, f.tall - 2.0 * spare);
         // The table of the usual characters.
         f.map = (0..f.u16(cmap + 2)?).filter_map(|k| Some(cmap + f.u32(cmap + 4 + 8 * k + 4)?)).find(|&t| f.u16(t) == Some(4))?;
         (f.tall > 0.0 && f.wide > 0 && f.glyph('A')? != 0).then_some(f)
@@ -157,12 +160,7 @@ fn filled(lines: &[[(f32, f32); 2]]) -> Mask {
     Mask { left: l as i32, top: t as i32, w, cover, step: 0.0 }
 }
 
-fn fonts() -> [Font; 2] {
-    // Both or none: they go together. The tests always have the same.
-    let read = |n: &str| if cfg!(test) { None } else { Font::new(std::fs::read(std::path::Path::new(&std::env::var_os("WINDIR")?).join("Fonts").join(n)).ok()?) };
-    if let (Some(a), Some(b)) = (read("segoeui.ttf"), read("seguisb.ttf")) { return [a, b]; }
-    [&include_bytes!("inter-400.ttf")[..], include_bytes!("inter-600.ttf")].map(|d| Font::new(d.to_vec()).unwrap())
-}
+fn fonts() -> [Font; 2] { [&include_bytes!("rond-500.ttf")[..], include_bytes!("rond-800.ttf")].map(|d| Font::new(d.to_vec()).unwrap()) }
 thread_local! {
     static FONTS: [Font; 2] = fonts();
     static LETTERS: RefCell<HashMap<(Face, char, u32), Rc<Mask>>> = RefCell::default();
@@ -195,22 +193,9 @@ fn letters_are_drawn() {
     let wide: u32 = row.iter().map(|&v| v as u32).sum();
     assert!((6 * 255..12 * 255).contains(&wide), "{wide}");
     // Broken files say no.
-    let d = include_bytes!("inter-400.ttf");
+    let d = include_bytes!("rond-500.ttf");
     for n in (0..d.len()).step_by(97) { if let Some(f) = Font::new(d[..n].to_vec()) { for c in "Aé@".chars() { f.letter(c, 20.0); } } }
     let mut bad = d.to_vec();
     for k in (300..bad.len()).step_by(7) { bad[k] ^= 0x5A; }
     if let Some(f) = Font::new(bad) { for c in ' '..'z' { f.letter(c, 20.0); } }
-}
-/// The letters of Windows, where there are some.
-#[cfg(windows)]
-#[test]
-fn the_letters_of_windows_are_read() {
-    let Some(d) = std::env::var_os("WINDIR") else { return };
-    for n in ["segoeui.ttf", "seguisb.ttf"] {
-        let Ok(d) = std::fs::read(std::path::Path::new(&d).join("Fonts").join(n)) else { println!("pas de {n} ici"); continue };
-        let f = Font::new(d).unwrap();
-        // Large, so that even the thin bar of `_` covers whole dots.
-        for c in ('!'..='~').chain("éèàçÉ×…".chars()) { let m = f.letter(c, 100.0); assert!(f.glyph(c) != Some(0) && m.step > 3.0 && m.cover.iter().any(|&v| v > 250), "{n} {c}"); }
-        println!("{n} lu");
-    }
 }
