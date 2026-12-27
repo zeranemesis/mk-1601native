@@ -4,9 +4,9 @@ use std::{fmt::Display, sync::atomic::{AtomicU8, Ordering::Relaxed}};
 /// Column of `TEXTS`.
 static LANG: AtomicU8 = AtomicU8::new(0);
 /// Choices of the settings; the columns of `TEXTS` come after the first one.
-pub const NAMES: [&str; 6] = ["Comme Windows", "Français", "English", "Español", "Deutsch", "Italiano"];
+pub const NAMES: [&str; 6] = [if cfg!(windows) { "Comme Windows" } else { "Comme le système" }, "Français", "English", "Español", "Deutsch", "Italiano"];
 
-#[link(name = "kernel32")]
+#[cfg_attr(windows, link(name = "kernel32"))]
 extern "system" { fn GetUserDefaultUILanguage() -> u16; }
 /// The language Windows is shown in; English for all the others.
 fn shown_in(windows: u16) -> u8 { match windows & 0x3FF { 0x0C => 0, 0x0A => 2, 0x07 => 3, 0x10 => 4, _ => 1 } }
@@ -209,6 +209,7 @@ const MENU: &[[&str; 5]] = &[
     ["Jaquettes (Internet)", "Covers (Internet)", "Carátulas (Internet)", "Cover (Internet)", "Copertine (Internet)"],
     ["Cherche les jaquettes sur Internet d'après le nom du jeu.", "Looks for covers on the Internet by the name of the game.", "Busca las carátulas en Internet por el nombre del juego.", "Sucht Cover im Internet nach dem Namen des Spiels.", "Cerca le copertine su Internet dal nome del gioco."],
     ["Langue des menus.", "Language of the menus.", "Idioma de los menús.", "Sprache der Menüs.", "Lingua dei menu."],
+    ["Comme le système", "Same as the system", "Como el sistema", "Wie das System", "Come il sistema"],
     ["Comme Windows", "Same as Windows", "Como Windows", "Wie Windows", "Come Windows"],
     ["Réglages d'origine", "Default settings", "Ajustes originales", "Standardwerte", "Impostazioni originali"],
     ["Remet tout comme au départ, sauf les touches, le dossier et le compte.", "Puts everything back, except the keys, the folder and the account.", "Lo restablece todo, salvo las teclas, la carpeta y la cuenta.", "Setzt alles zurück, außer Tasten, Ordner und Konto.", "Ripristina tutto, tranne i tasti, la cartella e l'account."],

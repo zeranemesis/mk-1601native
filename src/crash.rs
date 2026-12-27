@@ -12,7 +12,7 @@ struct Record { code: u32, flags: u32, next: *const Record, at: usize, count: u3
 #[repr(C)]
 struct Pointers { record: *const Record, context: *const u8 }
 type Handler = unsafe extern "system" fn(*const Pointers) -> i32;
-#[link(name = "kernel32")]
+#[cfg_attr(windows, link(name = "kernel32"))]
 extern "system" {
     fn AddVectoredExceptionHandler(first: u32, f: Handler) -> *const c_void;
     fn SetUnhandledExceptionFilter(f: Handler) -> *const c_void;

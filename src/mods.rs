@@ -178,7 +178,7 @@ pub fn size(n: u64) -> String {
 }
 /// Room left on the disk of a folder, which may not be there yet.
 fn room(dir: &Path) -> Option<u64> {
-    #[link(name = "kernel32")]
+    #[cfg_attr(windows, link(name = "kernel32"))]
     extern "system" { fn GetDiskFreeSpaceExW(dir: *const u16, mine: *mut u64, all: *mut u64, free: *mut u64) -> i32; }
     let there: Vec<u16> = dir.ancestors().find(|d| d.is_dir())?.to_string_lossy().encode_utf16().chain([0]).collect();
     let (mut mine, mut all, mut free) = (0, 0, 0);
@@ -299,16 +299,23 @@ fn told(page: &Json, get: &dyn Fn(&str) -> Option<Vec<u8>>) -> (String, String, 
     (say!("PAR {}   {} TELECHARGEMENTS   {} J'AIME", page.at("_aSubmitter").at("_sName").text(), page.at("_nDownloadCount").num(), page.at("_nLikeCount").num()), text, image)
 }
 
+/// The `tar` of Windows, by its full path: no other program of that name, and no console window.
+#[cfg(windows)]
+fn tar_of_the_system() -> Option<std::process::Command> {
+    let mut c = std::process::Command::new(std::path::PathBuf::from(std::env::var_os("SystemRoot")?).join("System32").join("tar.exe"));
+    std::os::windows::process::CommandExt::creation_flags(&mut c, 0x0800_0000);
+    Some(c)
+}
+#[cfg(not(windows))]
+fn tar_of_the_system() -> Option<std::process::Command> { Some(crate::linux::tar()) }
 /// What an archive holds. Zips are read here; the program `tar` of Windows reads the 7z and rar, one file at a time, into memory.
 fn unpacked(data: Vec<u8>, dir: &Path) -> Vec<(String, Vec<u8>)> {
     if data.starts_with(b"PK") { return zip::files(data, wanted).unwrap_or_default(); }
-    use std::{io::Read, os::windows::process::CommandExt, process::{Command, Stdio}};
+    use std::{io::Read, process::Stdio};
     let file = dir.join(format!("{}.tmp", std::process::id()));
     if crate::win::write_whole(&file, &data).is_err() { return vec![]; }
     let tar = |args: &[&str]| -> Option<Vec<u8>> {
-        // Its full path: no other program of that name. No console window.
-        let exe = PathBuf::from(std::env::var_os("SystemRoot")?).join("System32").join("tar.exe");
-        let mut run = Command::new(exe).arg(args[0]).arg(&file).args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).creation_flags(0x0800_0000).spawn().ok()?;
+        let mut run = tar_of_the_system()?.arg(args[0]).arg(&file).args(&args[1..]).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::null()).spawn().ok()?;
         let mut d = vec![];
         let read = run.stdout.take()?.take(MOST).read_to_end(&mut d);
         let _ = run.kill();
@@ -407,6 +414,7 @@ mod tests {
         assert_eq!(number(&mut &[0x00, 0x80][..]), Some(128));
     }
 
+    #[cfg(windows)]
     #[test]
     fn archives_of_windows() {
         let tar = PathBuf::from(std::env::var_os("SystemRoot").unwrap()).join("System32").join("tar.exe");

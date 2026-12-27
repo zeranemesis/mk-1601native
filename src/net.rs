@@ -1,7 +1,9 @@
 //! RetroAchievements over the network, on a thread of its own: the game never waits for the server.
 //! Only the "softcore" mode is claimed: saved states and going back in time are allowed there.
 use crate::{console::Console, lang::{say, tr}, png, ra::{md5, Book, Json}, ui::{Badges, Config, Toast, Waiting}, zip::Entry};
-use std::{collections::VecDeque, ffi::c_void, ptr::null, sync::mpsc::{channel, Receiver, Sender}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
+#[cfg(windows)]
+use std::{ffi::c_void, ptr::null};
+use std::{collections::VecDeque, sync::mpsc::{channel, Receiver, Sender}, time::{Duration, Instant, SystemTime, UNIX_EPOCH}};
 
 const HOST: &str = "retroachievements.org";
 const MODS: &str = "gamebanana.com";
@@ -10,7 +12,9 @@ const IMAGES: &str = "media.retroachievements.org";
 /// Who asks, honestly: the server refuses or limits programs it does not know.
 const AGENT: &str = concat!("mk-1601native/", env!("CARGO_PKG_VERSION"));
 
+#[cfg(windows)]
 type Ptr = *const c_void;
+#[cfg(windows)]
 #[link(name = "winhttp")]
 extern "system" {
     fn WinHttpOpen(agent: *const u16, access: u32, proxy: Ptr, bypass: Ptr, flags: u32) -> Ptr;
@@ -22,9 +26,14 @@ extern "system" {
     fn WinHttpReadData(r: Ptr, to: *mut u8, n: u32, read: *mut u32) -> i32;
     fn WinHttpCloseHandle(h: Ptr) -> i32;
 }
+#[cfg(windows)]
 struct Handle(Ptr);
+#[cfg(windows)]
 impl Drop for Handle { fn drop(&mut self) { if !self.0.is_null() { unsafe { WinHttpCloseHandle(self.0); } } } }
 /// What a server answers, always over TLS: posts `body`, or only reads.
+#[cfg(not(windows))]
+pub fn ask(host: &str, path: &str, body: Option<&str>) -> Option<Vec<u8>> { crate::linux::net::ask(AGENT, host, path, body, 32 << 20, &|_| {}).ok().map(|a| a.1) }
+#[cfg(windows)]
 pub fn ask(host: &str, path: &str, body: Option<&str>) -> Option<Vec<u8>> {
     let wide = |s: &str| s.encode_utf16().chain([0]).collect::<Vec<u16>>();
     let some = |h: Ptr| (!h.is_null()).then_some(Handle(h));
@@ -50,6 +59,7 @@ pub fn ask(host: &str, path: &str, body: Option<&str>) -> Option<Vec<u8>> {
 /// A page of GameBanana, or one of its pictures.
 pub fn mods(path: &str) -> Option<Vec<u8>> { ask(if path.starts_with("/img/") { SHOTS } else { MODS }, path, None) }
 
+#[cfg(windows)]
 #[link(name = "gdiplus")]
 extern "system" {
     fn GdiplusStartup(token: *mut usize, input: *const [usize; 3], out: Ptr) -> i32;
@@ -60,11 +70,16 @@ extern "system" {
     fn GdipBitmapUnlockBits(image: Ptr, b: *mut Bits) -> i32;
     fn GdipDisposeImage(image: Ptr) -> i32;
 }
+#[cfg(windows)]
 #[link(name = "shlwapi")]
 extern "system" { fn SHCreateMemStream(d: *const u8, n: u32) -> Ptr; }
+#[cfg(windows)]
 #[repr(C)]
 struct Bits { w: u32, h: u32, stride: i32, format: i32, dots: Ptr, spare: usize }
+#[cfg(not(windows))]
+pub use crate::linux::image::read as picture;
 /// A picture as Windows reads them (JPEG, PNG, GIF): its width and its dots.
+#[cfg(windows)]
 pub fn picture(d: &[u8]) -> Option<(usize, Vec<u32>)> {
     static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
     unsafe {

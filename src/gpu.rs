@@ -4,7 +4,7 @@
 use std::{ffi::c_void, ptr::{null, null_mut}, sync::OnceLock};
 
 type Ptr = *const c_void;
-#[link(name = "kernel32")]
+#[cfg_attr(windows, link(name = "kernel32"))]
 extern "system" { fn LoadLibraryA(name: *const u8) -> Ptr; fn GetProcAddress(m: Ptr, name: *const u8) -> Ptr; }
 
 /// Calls function `n` of a COM object.
@@ -38,6 +38,7 @@ unsafe fn bytes(o: Ptr, n: usize) -> usize { let f: unsafe extern "system" fn(Pt
 /// width, where the first byte tells how clear a dot is.
 pub struct Raw<'a> { pub dots: &'a [u32], pub wide: usize, pub kind: u8, pub cells: (usize, usize), pub curve: bool, pub over: Option<(&'a [u32], usize)> }
 
+#[cfg(windows)]
 pub(crate) use com;
 
 /// An object let go of at the end.
@@ -208,5 +209,6 @@ fn screens_and_games_go_together() {
 }
 
 /// Windows makes the programs of the card without a word.
+#[cfg(windows)]
 #[test]
 fn filters_of_the_card() { assert!(unsafe { programs() }.is_some_and(|p| p.len() == PROGRAMS.len() && p.iter().all(|c| c.len() > 100))); }
