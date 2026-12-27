@@ -786,7 +786,7 @@ unsafe fn play(w: &mut Window, cfg: &mut Config, c: &mut Console, e: &Entry, fro
         let (back, fast) = (held(0x08, w.pad.pull[0]), held(0x09, w.pad.pull[1]));
         // F1 or Escape, or Mode and Start together on a pad.
         let both = w.pad.both;
-        if w.input.f1 || w.input.back || both && !combo { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; behind.0 = None; clock.rest(); pause = Some(Pause::new(title.clone(), if cfg.covers { e.name.clone() } else { String::new() }, slots(id), slot, c.codes.clone(), cfg, both)); }
+        if w.input.f1 || w.input.back || both && !combo { w.held = w.pad.menu; w.effect = None; w.note.1 = 0; behind.0 = None; clock.rest(); w.voice = crate::menu::opening(RATE); pause = Some(Pause::new(title.clone(), if cfg.covers { e.name.clone() } else { String::new() }, slots(id), slot, c.codes.clone(), cfg, both)); }
         combo = both;
         let keys = std::array::from_fn(|k| b[k] & !stale[k]);
         if !back && !fast && (single && !one || !single && tick % slow != 0) {
