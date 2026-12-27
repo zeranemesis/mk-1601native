@@ -3,20 +3,24 @@
 #[path = "gpu.rs"]
 mod windows;
 use crate::linux::{gl::{Gl, Program, Sheet, To}, Ptr};
+use std::time::Instant;
 pub use windows::{turns, Judge, Raw};
 
 const PROGRAMS: [&str; 4] = ["dots", "grid", "tube", "over"];
 const OVER: usize = 3;
 
-pub struct Gpu { gl: Gl, made: Vec<Program>, /** The picture and what goes over it. */ sheets: [Sheet; 2] }
+pub struct Gpu { gl: Gl, made: Vec<Program>, /** The picture and what goes over it. */ sheets: [Sheet; 2], /** As in `gpu.rs`: pictures are never handed over here. */ pub flips: bool, /** When the last picture was ready to be shown. */ pub ready: Instant }
 impl Gpu {
     /// The size and the way to wait are told again for each picture.
     pub unsafe fn open(window: Ptr, _w: u32, _h: u32, _wait: bool) -> Option<Gpu> {
         let gl = Gl::open(window)?;
         // The processor in place of a card is quicker with the filters of the program.
         let made = if gl.graphics || cfg!(test) { programs(&gl).unwrap_or_default() } else { vec![] };
-        Some(Gpu { gl, made, sheets: Default::default() })
+        Some(Gpu { gl, made, sheets: Default::default(), flips: false, ready: Instant::now() })
     }
+    /// Not known here, once `show` waited: the buttons are read at once, as `late.rs` wants it then.
+    pub fn tells(&self) -> bool { false }
+    pub unsafe fn turn(&self) {}
     /// The card can finish pictures by itself.
     pub fn able(&self) -> bool { self.made.len() == PROGRAMS.len() }
     unsafe fn sheet(&mut self, k: usize, dots: &[u32], wide: usize) -> bool {
