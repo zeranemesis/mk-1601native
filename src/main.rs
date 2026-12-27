@@ -1,12 +1,16 @@
 //! mk-1601native: Mega Drive games turned into native code in memory, then run. No emulated processor, nothing of a game on the disk.
-#![windows_subsystem = "windows"]
+#![cfg_attr(windows, windows_subsystem = "windows")]
 #![allow(function_casts_as_integer)]
-mod art; mod asm; mod audio; mod cart; mod cheats; mod console; mod crash; mod delta; mod filter; mod gpu; mod jit; mod lang; mod m68k; mod md; mod mods; mod net; mod png; mod heart; mod master;
+mod art; mod asm; mod cart; mod cheats; mod console; mod crash; mod delta; mod filter; mod jit; mod lang; mod m68k; mod md; mod mods; mod net; mod png; mod heart; mod master;
 mod ports; mod ra; mod sound; mod svp; mod ui; mod vdp; mod win; mod font; mod menu; mod pause; mod z80; mod zip;
+#[cfg(windows)] mod audio;
+#[cfg(not(windows))] use linux::short as audio;
+#[cfg(not(windows))] #[allow(dead_code)] mod linux;
+#[cfg_attr(not(windows), path = "gpu_linux.rs")] mod gpu;
 
 /// Year, month, day, day of the week, hours, minutes, seconds.
 pub fn local_time() -> (u64, u64, u64, u64, u64, u64, u64) {
-    #[link(name = "kernel32")]
+    #[cfg_attr(windows, link(name = "kernel32"))]
     extern "system" { fn GetLocalTime(t: *mut [u16; 8]); }
     let mut t = [0; 8];
     unsafe { GetLocalTime(&mut t); }
@@ -15,7 +19,7 @@ pub fn local_time() -> (u64, u64, u64, u64, u64, u64, u64) {
 }
 /// Windows would run a program it finds unimportant on its slowest cores, or stretch its waits.
 fn full_speed() {
-    #[link(name = "kernel32")]
+    #[cfg_attr(windows, link(name = "kernel32"))]
     extern "system" { fn GetCurrentProcess() -> isize; fn SetProcessInformation(p: isize, what: i32, d: *const [u32; 3], size: u32) -> i32; }
     // Power throttling: version 1, speed and timers under control, both off.
     unsafe { SetProcessInformation(GetCurrentProcess(), 4, &[1, 5, 0], 12); }
@@ -72,6 +76,8 @@ fn bench(rom: &str, n: u32, out: &str) {
 }
 
 fn main() {
+    #[cfg(not(windows))]
+    linux::start();
     full_speed();
     crash::watch(win::crash_path());
     let args: Vec<String> = std::env::args().skip(1).collect();

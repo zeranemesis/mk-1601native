@@ -15,7 +15,7 @@ struct Msg { hwnd: Ptr, msg: u32, w: usize, l: isize, time: u32, x: i32, y: i32 
 #[repr(C)]
 struct Dib { size: u32, w: i32, h: i32, planes: u16, bits: u16, comp: u32, image: u32, xp: i32, yp: i32, used: u32, important: u32 }
 
-#[link(name = "user32")]
+#[cfg_attr(windows, link(name = "user32"))]
 extern "system" {
     fn RegisterClassW(c: *const WndClass) -> u16;
     fn CreateWindowExW(ex: u32, class: *const u16, title: *const u16, style: u32, x: i32, y: i32, w: i32, h: i32, parent: Ptr, menu: Ptr, inst: Ptr, p: Ptr) -> Ptr;
@@ -47,13 +47,13 @@ extern "system" {
     fn MessageBoxW(h: Ptr, text: *const u16, title: *const u16, kind: u32) -> i32;
     fn MapVirtualKeyW(code: u32, how: u32) -> u32;
 }
-#[link(name = "gdi32")]
+#[cfg_attr(windows, link(name = "gdi32"))]
 extern "system" {
     fn StretchDIBits(dc: Ptr, x: i32, y: i32, w: i32, h: i32, sx: i32, sy: i32, sw: i32, sh: i32, bits: Ptr, info: *const Dib, usage: u32, rop: u32) -> i32;
     fn SetStretchBltMode(dc: Ptr, m: i32) -> i32;
     fn PatBlt(dc: Ptr, x: i32, y: i32, w: i32, h: i32, rop: u32) -> i32;
 }
-#[link(name = "winmm")]
+#[cfg_attr(windows, link(name = "winmm"))]
 extern "system" {
     fn timeBeginPeriod(ms: u32) -> u32;
     fn joyGetPosEx(id: u32, s: *mut Stick) -> u32;
@@ -64,7 +64,7 @@ extern "system" {
     fn waveOutClose(h: Ptr) -> u32;
     fn waveOutWrite(h: Ptr, b: *mut WaveHdr, size: u32) -> u32;
 }
-#[link(name = "kernel32")]
+#[cfg_attr(windows, link(name = "kernel32"))]
 extern "system" {
     fn LoadLibraryA(name: *const u8) -> Ptr;
     fn GetProcAddress(m: Ptr, name: *const u8) -> Ptr;

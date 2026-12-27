@@ -12,7 +12,7 @@ static OUTPUT: Guid = Guid(0xF294ACFC, 0x3146, 0x4483, [0xA7, 0xBF, 0xAD, 0xDC, 
 #[repr(C)]
 struct Format { tag: u16, channels: u16, rate: u32, bytes: u32, align: u16, bits: u16, extra: u16 }
 
-#[link(name = "ole32")]
+#[cfg_attr(windows, link(name = "ole32"))]
 extern "system" {
     fn CoInitializeEx(p: Ptr, how: u32) -> i32;
     fn CoCreateInstance(class: *const Guid, outer: Ptr, place: u32, id: *const Guid, out: *mut Ptr) -> i32;

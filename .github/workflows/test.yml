@@ -10,3 +10,18 @@ jobs:
       - uses: actions/checkout@v4
       - run: cargo test --release --no-fail-fast -- --nocapture
       - run: cargo build --release
+  linux:
+    # An old system: what is built there runs on the newer ones.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -qy libsdl2-2.0-0 libcurl4 libwebp7 libarchive-tools libgl1-mesa-dri xvfb
+      - run: SDL_AUDIODRIVER=dummy xvfb-run -s "-screen 0 1280x720x24" cargo test --release --no-fail-fast
+        env: { CARGO_PROFILE_RELEASE_LTO: "false", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
+      - run: cargo test --release the_real_network -- --ignored
+        env: { CARGO_PROFILE_RELEASE_LTO: "false", CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16" }
+      - run: ./livraison-linux.sh
+      - run: python3 tests/demo.py ../essai.md && dist/mk-1601native-linux-x64/mk-1601native --bench ../essai.md 600 essai.bmp
+      - uses: actions/upload-artifact@v4
+        with: { name: mk-1601native-linux, path: "dist/*.tar.gz" }
