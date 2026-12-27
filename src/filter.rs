@@ -3,7 +3,7 @@
 use crate::vdp::wide;
 use std::sync::{mpsc, OnceLock};
 
-pub const NAMES: [&str; 5] = ["PIXELS NETS", "LISSE (XBR)", "TELE CATHODIQUE", "ECRAN LCD", "TELE A TUBE, HALO"];
+pub const NAMES: [&str; 5] = ["Pixels nets", "Lissé (xBR)", "Télé cathodique", "Écran LCD", "Télé à tube, halo"];
 const SMOOTH: u8 = 1;
 const TUBE: u8 = 2;
 const GRID: u8 = 3;
